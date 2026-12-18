@@ -442,10 +442,27 @@ internal static class Program
         Assert(!text.ReminderLines(_baseData.Card("grave_knowledge")).Any(l => l == _loc.T("glossary.xp") || l.StartsWith("XP:")), "no XP reminder entry");
         Assert(_loc.Has("glossary.xp"), "glossary.xp stays in translations");
 
-        // Strike gets the Damage reminder.
-        var strike = text.ReminderLines(_baseData.Card("strike"));
-        Eq(strike.Count, 1, "strike reminder count");
-        Eq(strike[0], _loc.T("glossary.damage"), "strike reminder is Damage");
+        // Damage is never a reminder entry; Strike, Heavy Strike and Claw get no side panel.
+        foreach (var id in new[] { "strike", "heavy_strike", "claw" })
+        {
+            Assert(!text.GlossaryTerms(_baseData.Card(id)).Contains("damage"), $"{id} has no damage reminder term");
+            Eq(text.ReminderLines(_baseData.Card(id)).Count, 0, $"{id} has no reminder entries");
+        }
+
+        // Heal is never a reminder entry; Healing Potion and Greater Heal get the short note in the main tooltip instead.
+        foreach (var id in new[] { "healing_potion", "greater_heal" })
+        {
+            Assert(!text.GlossaryTerms(_baseData.Card(id)).Contains("heal"), $"{id} has no heal reminder term");
+            Eq(text.ReminderLines(_baseData.Card(id)).Count, 0, $"{id} has no reminder entries");
+            Eq(text.MainNote(_baseData.Card(id)), "Restores health.", $"{id} main tooltip heal note");
+        }
+        Eq(text.MainNote(_baseData.Card("strike")), "", "strike has no main note");
+        foreach (var card in _baseData.CardsFile.Cards)
+        {
+            var terms = text.GlossaryTerms(card);
+            Assert(!terms.Contains("damage"), $"{card.Id} reminder terms do not include damage");
+            Assert(!terms.Contains("heal"), $"{card.Id} reminder terms do not include heal");
+        }
 
         // Sigils: sigil text first, then the enhancement reminder, and no Slot entry.
         foreach (var (id, term) in new[] { ("flame_sigil", "fire"), ("shock_sigil", "shock"), ("echo_sigil", "retrigger") })
@@ -457,22 +474,37 @@ internal static class Program
             Assert(!lines.Any(l => l.StartsWith("Slot:")), $"{id} has no Slot reminder");
         }
 
-        // Firebrand is not a sigil: Damage, Slot and Fire reminders, no sigil text.
+        // Firebrand is not a sigil: Slot and Fire reminders, no Damage entry, no sigil text.
         var firebrandTerms = text.GlossaryTerms(_baseData.Card("firebrand"));
-        Assert(firebrandTerms.Contains("damage") && firebrandTerms.Contains("slot") && firebrandTerms.Contains("fire"), "firebrand reminders");
+        Assert(firebrandTerms.Contains("slot") && firebrandTerms.Contains("fire") && !firebrandTerms.Contains("damage"), "firebrand reminders");
         Assert(!text.ReminderLines(_baseData.Card("firebrand")).Any(l => l.StartsWith("Sigil:")), "firebrand has no sigil text");
 
-        // Cleave and corpse cards get those reminders.
+        // Cleave and corpse cards get those reminders, without Damage.
         var cleaveTerms = text.GlossaryTerms(_baseData.Card("cleave"));
-        Assert(cleaveTerms.Contains("cleave") && cleaveTerms.Contains("damage"), "cleave card reminders");
+        Assert(cleaveTerms.Contains("cleave") && !cleaveTerms.Contains("damage"), "cleave card reminders");
         Assert(text.ReminderLines(_baseData.Card("wide_cleave")).Any(l => l.StartsWith("Cleave:")), "wide cleave reminder");
         var corpseTerms = text.GlossaryTerms(_baseData.Card("corpse_shatter"));
-        Assert(corpseTerms.Contains("corpse") && corpseTerms.Contains("damage") && corpseTerms.Contains("draw"), "corpse shatter reminders");
+        Assert(corpseTerms.Contains("corpse") && corpseTerms.Contains("draw") && !corpseTerms.Contains("damage"), "corpse shatter reminders");
         Assert(text.ReminderLines(_baseData.Card("grave_knowledge")).Any(l => l.StartsWith("Corpse:")), "grave knowledge corpse reminder");
 
         // Cards with no reminder text get no side panel.
         foreach (var id in new[] { "move_forward", "move_left", "move_right" })
             Eq(text.ReminderLines(_baseData.Card(id)).Count, 0, $"{id} has no reminder entries");
+
+        // Shortened glossary and sigil strings.
+        Eq(_loc.T("glossary.heal"), "Heal: restores health.", "short heal glossary");
+        Eq(_loc.T("ui.tooltip_heal_note"), "Restores health.", "heal main tooltip note");
+        Eq(_loc.T("glossary.move"), "Move: walks toward the target. Other actors and corpses block the way.", "short move glossary");
+        Eq(_loc.T("glossary.draw"), "Draw: adds extra cards next turn.", "short draw glossary");
+        Eq(_loc.T("glossary.discard"), "Discard: puts a card in the discard pile. When the draw pile is empty, shuffle the discard pile into it.", "short discard glossary");
+        Eq(_loc.T("glossary.burn"), "Burn: removes a card from the run deck permanently.", "short burn glossary");
+        Eq(_loc.T("glossary.slot"), "Slot: one of the 4 active slots. Its card stays in play and resolves left to right each turn.", "short slot glossary");
+        Eq(_loc.T("glossary.fire"), "Fire: adds bonus damage to the card's damage steps. Spends 1 charge when it triggers.", "short fire glossary");
+        Eq(_loc.T("glossary.shock"), "Shock: deals extra damage to the card's target before it resolves. Spends 1 charge when it triggers.", "short shock glossary");
+        Eq(_loc.T("glossary.retrigger"), "Retrigger: plays the whole card again. Spends 1 charge per extra play.", "short retrigger glossary");
+        Eq(_loc.T("glossary.cleave"), "Cleave: also hits every enemy next to the main target.", "short cleave glossary");
+        Eq(_loc.T("glossary.corpse"), "Corpse: a defeated enemy leaves a 1 HP corpse on its cell. Corpses block movement and can be destroyed.", "short corpse glossary");
+        Eq(_loc.T("ui.tooltip_sigil_slot"), "Sigil: adds charges to its own slot. Slots hold one card and resolve left to right each turn.", "short sigil tooltip text");
 
         // Reminder entries map to keyword icons; entries without an icon stay text only.
         Eq(CardText.ReminderIcon("damage"), "damage", "damage icon");
@@ -488,10 +520,7 @@ internal static class Program
         Eq(CardText.ReminderIcon("sigil"), "enhance", "sigil icon");
         Assert(CardText.ReminderIcon("slot") == null, "slot stays text only");
         Assert(CardText.ReminderIcon("burn") == null, "burn stays text only");
-        var strikeEntries = text.ReminderEntries(_baseData.Card("strike"));
-        Eq(strikeEntries.Count, 1, "strike entry count");
-        Eq(strikeEntries[0].Term, "damage", "strike entry term");
-        Eq(CardText.ReminderIcon(strikeEntries[0].Term), "damage", "strike entry icon");
+        Eq(text.ReminderEntries(_baseData.Card("strike")).Count, 0, "strike has no reminder entries");
         foreach (var (id, term, icon) in new[] { ("flame_sigil", "fire", "fire"), ("shock_sigil", "shock", "shock"), ("echo_sigil", "retrigger", "retrigger") })
         {
             var entries = text.ReminderEntries(_baseData.Card(id));
@@ -501,9 +530,14 @@ internal static class Program
             Eq(CardText.ReminderIcon(entries[1].Term), icon, $"{id} enhancement icon");
         }
         var firebrandEntries = text.ReminderEntries(_baseData.Card("firebrand"));
+        Eq(firebrandEntries.Count, 2, "firebrand entry count");
         Assert(firebrandEntries.Any(e => e.Term == "slot" && CardText.ReminderIcon(e.Term) == null), "firebrand slot entry is text only");
-        Assert(firebrandEntries.Any(e => e.Term == "damage" && CardText.ReminderIcon(e.Term) == "damage"), "firebrand damage icon");
+        Assert(!firebrandEntries.Any(e => e.Term == "damage"), "firebrand has no damage entry");
         Assert(firebrandEntries.Any(e => e.Term == "fire" && CardText.ReminderIcon(e.Term) == "fire"), "firebrand fire icon");
+        var corpseEntries = text.ReminderEntries(_baseData.Card("corpse_shatter"));
+        Assert(corpseEntries.Any(e => e.Term == "corpse" && CardText.ReminderIcon(e.Term) == "corpse"), "corpse shatter corpse icon");
+        Assert(corpseEntries.Any(e => e.Term == "draw" && CardText.ReminderIcon(e.Term) == "draw"), "corpse shatter draw icon");
+        Assert(!corpseEntries.Any(e => e.Term == "damage"), "corpse shatter has no damage entry");
         foreach (var card in _baseData.CardsFile.Cards)
             foreach (var entry in text.ReminderEntries(card))
             {

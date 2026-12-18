@@ -2481,15 +2481,19 @@ public partial class GameRoot : Control
             banner.Configure(step, def.TargetRule, _cardText.StepText(step), _tooltipBodyFont, _tooltipBoldFont);
         }
 
-        // Secondary grey text: target rule only. Reminder text lives in the side panel.
+        // Secondary grey text: short main notes (heal) and the target rule. Reminder text lives in the side panel.
+        var secondary = new List<string>();
+        string mainNote = _cardText.MainNote(def);
+        if (!string.IsNullOrEmpty(mainNote)) secondary.Add(mainNote);
         string targetLine = _cardText.TargetLine(def);
-        if (!string.IsNullOrEmpty(targetLine))
+        if (!string.IsNullOrEmpty(targetLine)) secondary.Add(targetLine);
+        if (secondary.Count > 0)
         {
             if (def.Steps.Count > 0)
                 _tooltipBox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 2), MouseFilter = MouseFilterEnum.Ignore });
             var secondaryText = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
             _tooltipBox.AddChild(secondaryText);
-            secondaryText.Configure(targetLine, TooltipStyle.ContentWidth, TooltipStyle.SecondaryFontSize,
+            secondaryText.Configure(string.Join("\n", secondary), TooltipStyle.ContentWidth, TooltipStyle.SecondaryFontSize,
                 TooltipStyle.SecondaryTextColor, boldKeywords: false, _tooltipBodyFont, _tooltipBoldFont);
         }
 

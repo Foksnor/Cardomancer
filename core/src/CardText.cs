@@ -73,13 +73,10 @@ public sealed class CardText
             if (!terms.Contains(term)) terms.Add(term);
         }
 
-        bool hasDamage = def.Steps.Any(s => s.Type == StepType.Damage);
-        if (hasDamage) Add("damage");
         foreach (var step in def.Steps)
         {
             switch (step.Type)
             {
-                case StepType.Heal: Add("heal"); break;
                 case StepType.Move:
                     // Directional moves go one way, not toward a target, so they skip the Move glossary line.
                     if (step.Direction == MoveDirection.None) Add("move");
@@ -110,6 +107,12 @@ public sealed class CardText
         foreach (var term in GlossaryTerms(def))
             lines.Add(Loc.T("glossary." + term));
         return lines;
+    }
+
+    /// <summary>Short note shown in the main tooltip below the banners. Heal cards get "Restores health."</summary>
+    public string MainNote(CardDef def)
+    {
+        return def.Steps.Any(s => s.Type == StepType.Heal) ? Loc.T("ui.tooltip_heal_note") : "";
     }
 
     /// <summary>Reminder entries for the side tooltip. Sigils start with the sigil/slot text, then the glossary lines.</summary>
