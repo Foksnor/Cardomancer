@@ -22,6 +22,9 @@ internal static class Program
         Run("data and localization", DataAndLocalization);
         Run("plural forms in tooltip text", PluralForms);
         Run("new game setup", NewGameSetup);
+        Run("starting slots and draw pile split", StartingSlots);
+        Run("directional movement cards", DirectionalMovement);
+        Run("movement and sigil tooltip text", MovementAndSigilText);
         Run("draw rules and reshuffle", DrawRules);
         Run("draw effects wait for next turn", DrawEffectWaits);
         Run("slot placement and swap", SlotPlacement);
@@ -122,6 +125,7 @@ internal static class Program
         {
             Cards = _baseData.CardsFile.Cards.Concat(extraCards).ToList(),
             StartingDeck = _baseData.CardsFile.StartingDeck.ToList(),
+            StartingSlots = _baseData.CardsFile.StartingSlots.ToList(),
             EnemyTemplates = _baseData.CardsFile.EnemyTemplates.ToDictionary(kv => kv.Key, kv => kv.Value),
             RewardPool = _baseData.CardsFile.RewardPool.ToList()
         };
@@ -132,6 +136,15 @@ internal static class Program
 
     private static ActorState PlayerOf(GameState s) => s.Actors.First(a => a.Kind == ActorKinds.Player);
     private static ActorState EnemyOf(GameState s, int index = 0) => s.Actors.Where(a => a.Kind == ActorKinds.Enemy).ElementAt(index);
+
+    /// <summary>All cards in a player's run: hand, draw pile, discard pile, and filled slots.</summary>
+    private static List<CardInstance> PlayerCards(ActorState player)
+    {
+        var list = player.Hand.Concat(player.DrawPile).Concat(player.Discard).ToList();
+        foreach (var slot in player.Slots)
+            if (slot.Card != null) list.Add(slot.Card);
+        return list;
+    }
 
     private static void ClearCards(ActorState a)
     {
@@ -225,6 +238,9 @@ internal static class Program
         var text = new CardText(_baseData, _loc);
         Eq(text.StepText(Step(StepType.Move, 1)), "Move 1 cell toward the target.", "real move 1");
         Eq(text.StepText(Step(StepType.Move, 2)), "Move 2 cells toward the target.", "real move 2");
+        Eq(text.StepText(new EffectStep { Type = StepType.Move, Amount = 1, Direction = MoveDirection.Forward }), "Move 1 cell forward.", "directional singular");
+        Eq(text.StepText(new EffectStep { Type = StepType.Move, Amount = 2, Direction = MoveDirection.Left }), "Move 2 cells left.", "directional plural");
+        Eq(text.StepText(new EffectStep { Type = StepType.Move, Amount = 10, Direction = MoveDirection.Right }), "Move 10 cells right.", "directional plural 10");
         Eq(text.StepText(Step(StepType.EnhanceSlot, 1, EnhancementType.Fire)), "Add 1 charge of Fire to this slot.", "real enhance 1");
         foreach (var (key, value) in _loc.Texts)
             if (key.StartsWith("step.") || key.StartsWith("target.") || key.StartsWith("glossary."))
@@ -248,13 +264,172 @@ internal static class Program
             Eq(e.Hand.Count, 7, "enemy draws 7");
             Assert(e.MaxHp < p.MaxHp, "enemy weaker than Knevelaar");
         }
-        var uids = s.Actors.SelectMany(a => a.Hand.Concat(a.DrawPile)).Select(c => c.Uid).ToList();
+        var uids = PlayerCards(p).Select(c => c.Uid).ToList();
+        foreach (var a in s.Actors.Where(a => a.Kind == ActorKinds.Enemy))
+            uids.AddRange(a.Hand.Concat(a.DrawPile).Select(c => c.Uid));
         Eq(uids.Distinct().Count(), uids.Count, "card uids are unique");
-        Eq(p.Hand.Count + p.DrawPile.Count, _baseData.CardsFile.StartingDeck.Count, "full starting deck");
+        Eq(PlayerCards(p).Count, _baseData.CardsFile.StartingDeck.Count, "full starting deck");
+        Eq(p.Hand.Count + p.DrawPile.Count, _baseData.CardsFile.StartingDeck.Count - 3, "slotted cards are not in hand or draw pile");
         // Same seed -> same shuffle.
         var s2 = engine.NewGame(42);
         var p2 = PlayerOf(s2);
         Eq(string.Join(",", p.Hand.Select(c => c.DefId)), string.Join(",", p2.Hand.Select(c => c.DefId)), "deterministic seed");
+    }
+
+    private static void StartingSlots()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(43);
+        var p = PlayerOf(s);
+        Eq(p.Slots.Count, 4, "4 active slots");
+        Eq(p.Slots[0].Card?.DefId, "move_forward", "slot 1 starts with Move Forward");
+        Eq(p.Slots[1].Card?.DefId, "move_left", "slot 2 starts with Move Left");
+        Eq(p.Slots[2].Card?.DefId, "move_right", "slot 3 starts with Move Right");
+        Assert(p.Slots[3].Card == null, "slot 4 starts empty");
+        Eq(p.Hand.Count, 7, "hand draws 7 from the rest of the deck");
+        Eq(p.DrawPile.Count, _baseData.CardsFile.StartingDeck.Count - 3 - 7, "draw pile holds the remaining cards");
+        Eq(p.Discard.Count, 0, "discard starts empty");
+
+        var cards = PlayerCards(p);
+        Eq(cards.Count, _baseData.CardsFile.StartingDeck.Count, "all starting deck cards are in the run");
+        Eq(cards.Select(c => c.Uid).Distinct().Count(), cards.Count, "no card is duplicated");
+        foreach (var group in _baseData.CardsFile.StartingDeck.GroupBy(id => id))
+            Eq(cards.Count(c => c.DefId == group.Key), group.Count(), $"correct count of {group.Key}");
+        Assert(cards.All(c => c.DefId != "advance"), "advance is not in the player run");
+        Eq(cards.Count(c => c.DefId == "move_forward"), 2, "2 Move Forward copies");
+        Eq(cards.Count(c => c.DefId == "move_left"), 2, "2 Move Left copies");
+        Eq(cards.Count(c => c.DefId == "move_right"), 2, "2 Move Right copies");
+
+        // The slotted movement cards can be swapped like any other slotted card.
+        var handCard = p.Hand[0];
+        Assert(engine.SwapSlotWithHand(s, 0, 0), "swap slotted movement card with a hand card");
+        Eq(p.Slots[0].Card!.Uid, handCard.Uid, "hand card goes into the slot");
+        Eq(p.Hand[0].DefId, "move_forward", "slotted card goes to the hand");
+        Assert(engine.SendSlotCardToHand(s, 1), "send slotted movement card to hand");
+        Assert(p.Slots[1].Card == null, "slot is empty after sending its card to hand");
+    }
+
+    private static void DirectionalMovement()
+    {
+        var engine = Engine;
+
+        GameState Setup(ulong seed, int px, int py, int ex, int ey)
+        {
+            var state = SinglePlayerState(engine, seed);
+            var pl = PlayerOf(state);
+            var en = EnemyOf(state);
+            ClearCards(pl);
+            ClearCards(en);
+            pl.X = px;
+            pl.Y = py;
+            en.X = ex;
+            en.Y = ey;
+            en.Hp = 99;
+            en.MaxHp = 99;
+            return state;
+        }
+
+        // Move Forward: 1 cell right on screen (+x), toward the enemy side.
+        var s1 = Setup(501, 1, 2, 5, 5);
+        var p1 = PlayerOf(s1);
+        PutInSlot(s1, p1, 0, "move_forward");
+        var ev1 = new List<GameEvent>();
+        engine.EndTurn(s1, ev1);
+        Eq(p1.X, 2, "forward x");
+        Eq(p1.Y, 2, "forward y");
+        Assert(ev1.Any(ev => ev.Key == "event.move" && ev.Args[0] == "Knevelaar" && ev.Args[1] == "2" && ev.Args[2] == "2"), "forward move event");
+
+        // Move Left: 1 cell up on screen (-y).
+        var s2 = Setup(502, 2, 2, 5, 5);
+        var p2 = PlayerOf(s2);
+        PutInSlot(s2, p2, 0, "move_left");
+        engine.EndTurn(s2);
+        Eq(p2.X, 2, "left x");
+        Eq(p2.Y, 1, "left y");
+
+        // Move Right: 1 cell down on screen (+y).
+        var s3 = Setup(503, 2, 2, 5, 5);
+        var p3 = PlayerOf(s3);
+        PutInSlot(s3, p3, 0, "move_right");
+        engine.EndTurn(s3);
+        Eq(p3.X, 2, "right x");
+        Eq(p3.Y, 3, "right y");
+
+        // Blocked by the board edge.
+        var s4 = Setup(504, 5, 2, 0, 5);
+        var p4 = PlayerOf(s4);
+        PutInSlot(s4, p4, 0, "move_forward");
+        var ev4 = new List<GameEvent>();
+        engine.EndTurn(s4, ev4);
+        Eq(p4.X, 5, "edge blocks forward x");
+        Eq(p4.Y, 2, "edge blocks forward y");
+        Assert(!ev4.Any(ev => ev.Key == "event.move" && ev.Args[0] == "Knevelaar"), "blocked move emits no move event");
+
+        var s5 = Setup(505, 2, 0, 5, 5);
+        var p5 = PlayerOf(s5);
+        PutInSlot(s5, p5, 0, "move_left");
+        engine.EndTurn(s5);
+        Eq(p5.X, 2, "top edge blocks left x");
+        Eq(p5.Y, 0, "top edge blocks left y");
+
+        // Blocked by another actor.
+        var s6 = Setup(506, 1, 2, 2, 2);
+        var p6 = PlayerOf(s6);
+        PutInSlot(s6, p6, 0, "move_forward");
+        engine.EndTurn(s6);
+        Eq(p6.X, 1, "actor blocks forward x");
+        Eq(p6.Y, 2, "actor blocks forward y");
+
+        // Blocked by a corpse.
+        var s7 = Setup(507, 2, 2, 5, 5);
+        var p7 = PlayerOf(s7);
+        s7.Corpses.Add(new CorpseState { Id = s7.NextCorpseId++, X = 2, Y = 3, Hp = 1, MaxHp = 1 });
+        PutInSlot(s7, p7, 0, "move_right");
+        engine.EndTurn(s7);
+        Eq(p7.X, 2, "corpse blocks right x");
+        Eq(p7.Y, 2, "corpse blocks right y");
+    }
+
+    private static void MovementAndSigilText()
+    {
+        var text = new CardText(_baseData, _loc);
+        foreach (var (id, dir, line) in new[]
+        {
+            ("move_forward", MoveDirection.Forward, "Move 1 cell forward."),
+            ("move_left", MoveDirection.Left, "Move 1 cell left."),
+            ("move_right", MoveDirection.Right, "Move 1 cell right.")
+        })
+        {
+            var def = _baseData.Card(id);
+            Eq(def.TargetRule, TargetRule.None, $"{id} has no target rule");
+            Eq(def.Steps[0].Direction, dir, $"{id} direction");
+            Eq(text.StepText(def.Steps[0]), line, $"{id} tooltip line");
+            Eq(text.TargetLine(def), "", $"{id} has no target line");
+            Eq(text.GlossaryLines(def).Count, 0, $"{id} has no glossary lines");
+        }
+        Eq(_loc.T("card.move_forward.name"), "Move Forward", "forward name");
+        Eq(_loc.T("card.move_left.name"), "Move Left", "left name");
+        Eq(_loc.T("card.move_right.name"), "Move Right", "right name");
+
+        // Quick Step still auto-targets.
+        var quick = _baseData.Card("quick_step");
+        Eq(quick.TargetRule, TargetRule.NearestEnemy, "quick_step target rule");
+        Eq(quick.Range, 10, "quick_step range");
+        Eq(quick.Steps[0].Direction, MoveDirection.None, "quick_step is not directional");
+        Eq(text.StepText(quick.Steps[0]), "Move 2 cells toward the target.", "quick_step step text");
+        Eq(text.TargetLine(quick), "Nearest enemy in range 10.", "quick_step target line");
+        Assert(text.GlossaryLines(quick).Any(l => l.StartsWith("Move:")), "quick_step keeps the Move glossary line");
+
+        // Sigils: no slot glossary line in the card tooltip, and the extra tooltip text exists.
+        Assert(_loc.Has("ui.tooltip_sigil_slot"), "extra sigil tooltip text exists");
+        foreach (var id in new[] { "flame_sigil", "shock_sigil", "echo_sigil" })
+        {
+            var def = _baseData.Card(id);
+            Assert(CardText.IsSigil(def), $"{id} is a sigil");
+            Assert(!text.GlossaryLines(def).Any(l => l.StartsWith("Slot:")), $"{id} card tooltip has no slot explanation");
+            Assert(text.GlossaryLines(def).Count > 0, $"{id} keeps its enhancement glossary line");
+        }
+        Assert(!CardText.IsSigil(_baseData.Card("firebrand")), "firebrand is not a sigil");
     }
 
     private static void DrawRules()
@@ -1060,7 +1235,35 @@ internal static class Program
         var deck = _baseData.CardsFile.StartingDeck;
         bool Has(TargetRule rule, StepType step) =>
             deck.Any(id => _baseData.Card(id).TargetRule == rule && _baseData.Card(id).Steps.Any(st => st.Type == step));
-        Assert(Has(TargetRule.NearestEnemy, StepType.Move), "starting movement card");
+        Assert(Has(TargetRule.None, StepType.Move), "starting directional movement card");
+        foreach (var (id, dir) in new[]
+        {
+            ("move_forward", MoveDirection.Forward),
+            ("move_left", MoveDirection.Left),
+            ("move_right", MoveDirection.Right)
+        })
+        {
+            Eq(deck.Count(c => c == id), 2, $"2 copies of {id} in the starting deck");
+            var def = _baseData.Card(id);
+            Eq(def.TargetRule, TargetRule.None, $"{id} has no target rule");
+            Eq(def.Steps.Count, 1, $"{id} has one step");
+            Eq(def.Steps[0].Type, StepType.Move, $"{id} is a move");
+            Eq(def.Steps[0].Amount, 1, $"{id} moves 1 cell");
+            Eq(def.Steps[0].Direction, dir, $"{id} direction");
+        }
+        Assert(!deck.Contains("advance"), "advance is not in the player starting deck");
+        foreach (var (id, def) in _baseData.CardsFile.EnemyTemplates)
+            Assert(def.Deck.Any(cardId =>
+            {
+                var d = _baseData.Card(cardId);
+                return d.TargetRule == TargetRule.NearestEnemy && d.Range == 10 &&
+                       d.Steps.Count == 1 && d.Steps[0].Type == StepType.Move && d.Steps[0].Amount == 1;
+            }), $"enemy {id} has a chase move card");
+        var quick = _baseData.Card("quick_step");
+        Eq(quick.TargetRule, TargetRule.NearestEnemy, "quick_step stays auto-targeting");
+        Eq(quick.Range, 10, "quick_step range");
+        Eq(quick.Steps[0].Amount, 2, "quick_step moves 2");
+        Assert(_baseData.CardsFile.RewardPool.Contains("quick_step"), "quick_step is in the reward pool");
         Assert(deck.Any(id =>
         {
             var d = _baseData.Card(id);

@@ -19,6 +19,33 @@
       "steps": [ { "type": "Move", "amount": 1 } ]
     },
     {
+      "id": "move_forward",
+      "nameKey": "card.move_forward.name",
+      "rarity": "Common",
+      "art": "move_forward",
+      "targetRule": "None",
+      "range": 0,
+      "steps": [ { "type": "Move", "amount": 1, "direction": "Forward" } ]
+    },
+    {
+      "id": "move_left",
+      "nameKey": "card.move_left.name",
+      "rarity": "Common",
+      "art": "move_left",
+      "targetRule": "None",
+      "range": 0,
+      "steps": [ { "type": "Move", "amount": 1, "direction": "Left" } ]
+    },
+    {
+      "id": "move_right",
+      "nameKey": "card.move_right.name",
+      "rarity": "Common",
+      "art": "move_right",
+      "targetRule": "None",
+      "range": 0,
+      "steps": [ { "type": "Move", "amount": 1, "direction": "Right" } ]
+    },
+    {
       "id": "cleave",
       "nameKey": "card.cleave.name",
       "rarity": "Common",
@@ -174,12 +201,15 @@
   ],
   "startingDeck": [
     "strike", "strike", "strike", "strike",
-    "advance", "advance",
+    "move_forward", "move_forward",
+    "move_left", "move_left",
+    "move_right", "move_right",
     "cleave",
     "healing_potion",
     "grave_knowledge",
     "flame_sigil", "shock_sigil", "echo_sigil"
   ],
+  "startingSlots": ["move_forward", "move_left", "move_right"],
   "enemyTemplates": {
     "ghoul": {
       "nameKey": "actor.ghoul.name",

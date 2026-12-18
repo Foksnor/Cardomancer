@@ -11,6 +11,7 @@ public static class TooltipStyle
     // Panel.
     public const float PanelWidth = 384f;
     public const float ContentWidth = 340f;
+    public const float ExtraContentWidth = 164f;
     public const float PanelMarginX = 22f;
     public const float PanelMarginTop = 18f;
     public const float PanelMarginBottom = 34f;
@@ -205,7 +206,7 @@ public partial class EffectBanner : PanelContainer
             MouseFilter = MouseFilterEnum.Ignore
         };
         icon.Setup(
-            IconLibrary.Get(IconLibrary.ForStep(step.Type, targetRule, step.Enhancement)),
+            IconLibrary.Get(IconLibrary.ForStep(step.Type, targetRule, step.Enhancement, step.Direction)),
             TooltipStyle.BannerIconTileColor(step.Type, step.Enhancement));
         row.AddChild(icon);
 

@@ -15,8 +15,12 @@ public sealed class CardText
     public string Name(CardDef def) => Loc.T(def.NameKey);
     public string Rarity(CardDef def) => Loc.T("rarity." + def.Rarity.ToLowerInvariant());
 
+    /// <summary>Sigil cards add charges to their own slot. Only these cards get the extra slot tooltip.</summary>
+    public static bool IsSigil(CardDef def) => def.Steps.Count == 1 && def.Steps[0].Type == StepType.EnhanceSlot;
+
     public string TargetLine(CardDef def)
     {
+        if (def.TargetRule == TargetRule.None) return "";
         string key = def.TargetRule switch
         {
             TargetRule.NearestEnemy => "target.nearest_enemy",
@@ -37,7 +41,13 @@ public sealed class CardText
         {
             StepType.Damage => Loc.T("step.damage", step.Amount.ToString()),
             StepType.Heal => Loc.T("step.heal", step.Amount.ToString()),
-            StepType.Move => Loc.T("step.move", step.Amount.ToString()),
+            StepType.Move => step.Direction switch
+            {
+                MoveDirection.Forward => Loc.T("step.move_forward", step.Amount.ToString()),
+                MoveDirection.Left => Loc.T("step.move_left", step.Amount.ToString()),
+                MoveDirection.Right => Loc.T("step.move_right", step.Amount.ToString()),
+                _ => Loc.T("step.move", step.Amount.ToString())
+            },
             StepType.Draw => Loc.T("step.draw", step.Amount.ToString()),
             StepType.Discard => Loc.T("step.discard", step.Amount.ToString()),
             StepType.EnhanceSlot => Loc.T("step.enhance_slot",
@@ -70,11 +80,15 @@ public sealed class CardText
             switch (step.Type)
             {
                 case StepType.Heal: Add("heal"); break;
-                case StepType.Move: Add("move"); break;
+                case StepType.Move:
+                    // Directional moves go one way, not toward a target, so they skip the Move glossary line.
+                    if (step.Direction == MoveDirection.None) Add("move");
+                    break;
                 case StepType.Draw: Add("draw"); break;
                 case StepType.Discard: Add("discard"); break;
                 case StepType.EnhanceSlot:
-                    Add("slot");
+                    // Sigils get a separate slot tooltip instead of the Slot glossary line.
+                    if (!IsSigil(def)) Add("slot");
                     Add(step.Enhancement?.ToString().ToLowerInvariant() ?? "fire");
                     break;
                 case StepType.CorpseXp:

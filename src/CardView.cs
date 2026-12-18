@@ -144,7 +144,7 @@ public partial class CardView : Control
             foreach (var step in Def.Steps)
             {
                 if (y > h - 6) break;
-                var icon = IconLibrary.Get(IconLibrary.ForStep(step.Type, Def.TargetRule, step.Enhancement));
+                var icon = IconLibrary.Get(IconLibrary.ForStep(step.Type, Def.TargetRule, step.Enhancement, step.Direction));
                 DrawTextureRect(icon, new Rect2(7, y - 10, 13, 13), false, Colors.White);
                 DrawString(font, new Vector2(24, y), Fit(_text.ShortStep(step), font, 10, w - 30), HorizontalAlignment.Left, w - 30, 10, new Color("#cfd8e3"));
                 y += 15;
@@ -167,7 +167,7 @@ public partial class CardView : Control
         foreach (var step in Def.Steps)
         {
             if (sy > h - 8) break;
-            var icon = IconLibrary.Get(IconLibrary.ForStep(step.Type, Def.TargetRule, step.Enhancement));
+            var icon = IconLibrary.Get(IconLibrary.ForStep(step.Type, Def.TargetRule, step.Enhancement, step.Direction));
             DrawTextureRect(icon, new Rect2(7, sy - 11, 14, 14), false, Colors.White);
             DrawString(font, new Vector2(24, sy), Fit(_text.ShortStep(step), font, 10, w - 29), HorizontalAlignment.Left, w - 29, 10, new Color("#dbe3ed"));
             sy += 17;
@@ -208,7 +208,7 @@ public partial class CardView : Control
         {
             "damage" => new Color("#d9534f"),
             "cleave" => new Color("#e07b39"),
-            "move" => new Color("#3f8fd1"),
+            "move" or "move_forward" or "move_left" or "move_right" => new Color("#3f8fd1"),
             "heal" => new Color("#3fae6d"),
             "corpse" => new Color("#8e8a9e"),
             "fire" => new Color("#e0602f"),

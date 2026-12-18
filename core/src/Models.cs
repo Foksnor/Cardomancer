@@ -9,7 +9,17 @@ public enum TargetRule
     Cleave,
     NearestCorpse,
     Self,
-    OwnSlot
+    OwnSlot,
+    None
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<MoveDirection>))]
+public enum MoveDirection
+{
+    None,
+    Forward,
+    Left,
+    Right
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<StepType>))]
@@ -63,6 +73,7 @@ public sealed class EffectStep
     public StepType Type { get; set; }
     public int Amount { get; set; }
     public EnhancementType? Enhancement { get; set; }
+    public MoveDirection Direction { get; set; } = MoveDirection.None;
 }
 
 public sealed class CardInstance

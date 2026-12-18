@@ -41,6 +41,8 @@ public partial class GameRoot : Control
     private Control _overlayLayer = null!;
     private TooltipPanel _tooltip = null!;
     private VBoxContainer _tooltipBox = null!;
+    private TooltipPanel _tooltipExtra = null!;
+    private VBoxContainer _tooltipExtraBox = null!;
     private Font _tooltipTitleFont = null!;
     private Font _tooltipBodyFont = null!;
     private Font _tooltipBoldFont = null!;
@@ -344,6 +346,20 @@ public partial class GameRoot : Control
         _tooltipBox.AddThemeConstantOverride("separation", 6);
         _tooltip.AddChild(_tooltipBox);
         AddChild(_tooltip);
+
+        // Extra small tooltip beside the main one, used by sigil cards.
+        _tooltipExtra = new TooltipPanel { Visible = false, MouseFilter = MouseFilterEnum.Ignore, ZIndex = 100 };
+        var extraMargins = new StyleBoxEmpty
+        {
+            ContentMarginLeft = TooltipStyle.PanelMarginX,
+            ContentMarginRight = TooltipStyle.PanelMarginX,
+            ContentMarginTop = TooltipStyle.PanelMarginTop,
+            ContentMarginBottom = TooltipStyle.PanelMarginTop
+        };
+        _tooltipExtra.AddThemeStyleboxOverride("panel", extraMargins);
+        _tooltipExtraBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        _tooltipExtra.AddChild(_tooltipExtraBox);
+        AddChild(_tooltipExtra);
     }
 
     private void BuildPileOverlay()
@@ -2465,7 +2481,9 @@ public partial class GameRoot : Control
         }
 
         // Secondary grey text: target rule and glossary lines.
-        var secondary = new List<string> { _cardText.TargetLine(def) };
+        var secondary = new List<string>();
+        string targetLine = _cardText.TargetLine(def);
+        if (!string.IsNullOrEmpty(targetLine)) secondary.Add(targetLine);
         secondary.AddRange(_cardText.GlossaryLines(def));
         if (secondary.Count > 0)
         {
@@ -2481,13 +2499,78 @@ public partial class GameRoot : Control
         _tooltip.ResetSize();
         Vector2 size = _tooltip.GetCombinedMinimumSize();
         _tooltip.Size = size;
-        _tooltip.Position = PlaceTooltip(anchor, size);
+
+        if (CardText.IsSigil(def))
+        {
+            ClearChildren(_tooltipExtraBox);
+            _tooltipExtra.Configure(TooltipStyle.OutlineColor(rarity), "", TooltipStyle.FooterColor(rarity), _tooltipBoldFont);
+            var extraText = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
+            _tooltipExtraBox.AddChild(extraText);
+            extraText.Configure(_loc.T("ui.tooltip_sigil_slot"), TooltipStyle.ExtraContentWidth, TooltipStyle.BannerFontSize,
+                TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+            _tooltipExtra.Visible = true;
+            _tooltipExtra.ResetSize();
+            Vector2 extraSize = _tooltipExtra.GetCombinedMinimumSize();
+            _tooltipExtra.Size = extraSize;
+            _tooltip.Position = PlaceTooltipPair(anchor, size, extraSize, out Vector2 extraPos);
+            _tooltipExtra.Position = extraPos;
+            _tooltipExtra.QueueRedraw();
+        }
+        else
+        {
+            _tooltipExtra.Visible = false;
+            _tooltip.Position = PlaceTooltip(anchor, size);
+        }
         _tooltip.QueueRedraw();
+    }
+
+    /// <summary>
+    /// Places the main tooltip and the extra sigil tooltip next to each other on one side of the card.
+    /// Picks the right side first, then the left. If neither side fits both, stacks the extra tooltip with the main one.
+    /// </summary>
+    private Vector2 PlaceTooltipPair(Rect2 anchor, Vector2 size, Vector2 extraSize, out Vector2 extraPos)
+    {
+        Vector2 screen = GetViewportRect().Size;
+        if (screen.X <= 0 || screen.Y <= 0) screen = new Vector2(1280, 720);
+        float gap = (float)Anim.TooltipGap;
+        float margin = (float)Anim.TooltipScreenMargin;
+        float maxY = Mathf.Max(margin, screen.Y - margin - size.Y);
+
+        float y = anchor.Position.Y + (anchor.Size.Y - size.Y) * 0.5f;
+        if (y + size.Y > screen.Y - margin) y = screen.Y - margin - size.Y;
+        if (y < margin) y = margin;
+        y = Mathf.Clamp(y, margin, maxY);
+
+        float rightStart = anchor.Position.X + anchor.Size.X + gap;
+        float leftEnd = anchor.Position.X - gap;
+        bool fitsRight = rightStart + size.X + gap + extraSize.X <= screen.X - margin;
+        bool fitsLeft = leftEnd - size.X - gap - extraSize.X >= margin;
+
+        if (fitsRight || fitsLeft)
+        {
+            float mainX = fitsRight ? rightStart : leftEnd - size.X;
+            float extraX = fitsRight ? mainX + size.X + gap : mainX - gap - extraSize.X;
+            float extraY = Mathf.Clamp(y, margin, Mathf.Max(margin, screen.Y - margin - extraSize.Y));
+            extraPos = new Vector2(extraX, extraY);
+            return new Vector2(mainX, y);
+        }
+
+        Vector2 mainPos = PlaceTooltip(anchor, size);
+        float stackX = Mathf.Clamp(mainPos.X, margin, Mathf.Max(margin, screen.X - margin - extraSize.X));
+        float belowY = mainPos.Y + size.Y + gap;
+        float aboveY = mainPos.Y - gap - extraSize.Y;
+        float stackY;
+        if (belowY + extraSize.Y <= screen.Y - margin) stackY = belowY;
+        else if (aboveY >= margin) stackY = aboveY;
+        else stackY = Mathf.Clamp(mainPos.Y, margin, Mathf.Max(margin, screen.Y - margin - extraSize.Y));
+        extraPos = new Vector2(stackX, stackY);
+        return mainPos;
     }
 
     private void HideTooltip()
     {
         _tooltip.Visible = false;
+        _tooltipExtra.Visible = false;
     }
 
     private void HideTooltipsOnly()

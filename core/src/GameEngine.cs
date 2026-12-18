@@ -53,6 +53,7 @@ public sealed class GameEngine
         };
         for (int i = 0; i < Data.Balance.Slots; i++) player.Slots.Add(new SlotState());
         BuildDeck(s, player, Data.CardsFile.StartingDeck);
+        PlaceStartingSlots(player, Data.CardsFile.StartingSlots);
         s.Actors.Add(player);
 
         foreach (var setup in Data.Balance.Enemies)
@@ -87,6 +88,22 @@ public sealed class GameEngine
             actor.DrawPile.Add(new CardInstance { Uid = s.NextUid++, DefId = id });
         }
         Rng.Shuffle(s, actor.DrawPile);
+    }
+
+    /// <summary>Takes the listed cards out of the draw pile and places them in the first slots.</summary>
+    private void PlaceStartingSlots(ActorState player, IEnumerable<string> cardIds)
+    {
+        int slotIndex = 0;
+        foreach (var id in cardIds)
+        {
+            if (slotIndex >= player.Slots.Count) break;
+            int index = player.DrawPile.FindIndex(c => c.DefId == id);
+            if (index < 0) throw new InvalidDataException($"Starting slot card '{id}' is not in the starting deck.");
+            var card = player.DrawPile[index];
+            player.DrawPile.RemoveAt(index);
+            player.Slots[slotIndex].Card = card;
+            slotIndex++;
+        }
     }
 
     public ActorState? Player(GameState s) => s.Actors.FirstOrDefault(a => a.Kind == ActorKinds.Player);
@@ -412,6 +429,11 @@ public sealed class GameEngine
             case StepType.Move:
             {
                 if (!actor.Alive) return;
+                if (step.Direction != MoveDirection.None)
+                {
+                    MoveInDirection(s, actor, step.Direction, step.Amount, events);
+                    return;
+                }
                 var targets = ResolveTargets(s, actor, def, slotIndex);
                 ActorState? moveTarget = targets.Select(t => t.Actor).FirstOrDefault(a => a != null)
                                          ?? NearestOpposingActor(s, actor, def.Range);
@@ -667,6 +689,30 @@ public sealed class GameEngine
         actor.Discard.AddRange(actor.Hand);
         actor.Hand.Clear();
         Emit(s, events, new GameEvent("event.discard_hand", Name(actor), count.ToString()));
+    }
+
+    /// <summary>Moves in a fixed screen direction. Edge, actor, or corpse blocks the move, like a blocked Move step.</summary>
+    private void MoveInDirection(GameState s, ActorState mover, MoveDirection direction, int maxSteps, List<GameEvent> events)
+    {
+        if (maxSteps <= 0) return;
+        var (dx, dy) = direction switch
+        {
+            MoveDirection.Forward => (1, 0),
+            MoveDirection.Left => (0, -1),
+            MoveDirection.Right => (0, 1),
+            _ => (0, 0)
+        };
+        if (dx == 0 && dy == 0) return;
+        for (int i = 0; i < maxSteps; i++)
+        {
+            int nx = mover.X + dx;
+            int ny = mover.Y + dy;
+            if (nx < 0 || nx >= s.GridWidth || ny < 0 || ny >= s.GridHeight) break;
+            if (!IsCellFree(s, nx, ny, mover)) break;
+            mover.X = nx;
+            mover.Y = ny;
+            Emit(s, events, new GameEvent("event.move", Name(mover), nx.ToString(), ny.ToString()));
+        }
     }
 
     private void MoveAlongPath(GameState s, ActorState mover, ActorState target, int maxSteps, int stopRange, List<GameEvent> events)

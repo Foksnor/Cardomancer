@@ -60,6 +60,9 @@
   "enhancement.retrigger": "Retrigger",
   "card.strike.name": "Strike",
   "card.advance.name": "Advance",
+  "card.move_forward.name": "Move Forward",
+  "card.move_left.name": "Move Left",
+  "card.move_right.name": "Move Right",
   "card.cleave.name": "Cleave",
   "card.healing_potion.name": "Healing Potion",
   "card.grave_knowledge.name": "Grave Knowledge",
@@ -84,6 +87,9 @@
   "step.damage": "Deal {0} damage.",
   "step.heal": "Heal {0} HP.",
   "step.move": "Move {0:cell|cells} toward the target.",
+  "step.move_forward": "Move {0:cell|cells} forward.",
+  "step.move_left": "Move {0:cell|cells} left.",
+  "step.move_right": "Move {0:cell|cells} right.",
   "step.draw": "Next turn, draw {0:extra card|extra cards}.",
   "step.discard": "Discard {0:random card|random cards} from hand.",
   "step.enhance_slot": "Add {1:charge|charges} of {0} to this slot.",
@@ -134,5 +140,6 @@
   "ui.round_resolved": "Turn {0} ended. Saved after the complete round.",
   "ui.resume_loaded": "Resumed the last complete round.",
   "ui.cleared_text_none": "You defeated all enemies. Room cleared.",
-  "ui.tooltip_rules_words": "Burn removes a card from the run deck. Discard puts a card in the discard pile."
+  "ui.tooltip_rules_words": "Burn removes a card from the run deck. Discard puts a card in the discard pile.",
+  "ui.tooltip_sigil_slot": "Sigil: adds charges to its own slot. A slot holds one card and resolves left to right each turn."
 }

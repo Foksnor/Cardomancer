@@ -55,6 +55,7 @@ public sealed class CardDataFile
 {
     public List<CardDef> Cards { get; set; } = new();
     public List<string> StartingDeck { get; set; } = new();
+    public List<string> StartingSlots { get; set; } = new();
     public Dictionary<string, EnemyTemplate> EnemyTemplates { get; set; } = new();
     public List<string> RewardPool { get; set; } = new();
 }
@@ -90,6 +91,16 @@ public sealed class GameData
         }
         foreach (var id in cardsFile.StartingDeck)
             if (!map.ContainsKey(id)) throw new InvalidDataException($"Starting deck card '{id}' does not exist.");
+        if (cardsFile.StartingSlots.Count > balance.Slots)
+            throw new InvalidDataException("Starting slots exceed the slot count.");
+        foreach (var id in cardsFile.StartingSlots)
+        {
+            if (!map.ContainsKey(id)) throw new InvalidDataException($"Starting slot card '{id}' does not exist.");
+            int inDeck = cardsFile.StartingDeck.Count(d => d == id);
+            int inSlots = cardsFile.StartingSlots.Count(d => d == id);
+            if (inSlots > inDeck)
+                throw new InvalidDataException($"Starting slot card '{id}' is not in the starting deck enough times.");
+        }
         foreach (var id in cardsFile.RewardPool)
             if (!map.ContainsKey(id)) throw new InvalidDataException($"Reward pool card '{id}' does not exist.");
         foreach (var (name, template) in cardsFile.EnemyTemplates)
