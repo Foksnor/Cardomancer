@@ -57,9 +57,9 @@ public static class IconLibrary
     {
         return rarity.ToLowerInvariant() switch
         {
-            "uncommon" => new Color("#4cc38a"),
-            "rare" => new Color("#e0b341"),
-            _ => new Color("#8b97a8")
+            "uncommon" => HeideStyle.Heather,
+            "rare" => HeideStyle.Ochre,
+            _ => HeideStyle.Moss
         };
     }
 }

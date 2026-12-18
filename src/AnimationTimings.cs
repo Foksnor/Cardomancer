@@ -31,11 +31,11 @@ public static class Anim
     public const double SlotHoverTime = 0.12; // Slotted card slides out and in on hover.
     public const float SlotHoverSlide = 8f;   // Pixels the slotted card slides up on hover.
     public const double SlotGlowTime = 0.12;  // Slot glow fades in and out while dragging.
-    public static readonly Color SlotBayColor = new("#0c111a");
-    public static readonly Color SlotBorderColor = new("#2c3a52");
-    public static readonly Color SlotEmptyTextColor = new("#67758a");
-    public static readonly Color SlotGlowColor = new("#e0b341");
-    public static readonly Color SlotDropColor = new("#f4d27a");
+    public static readonly Color SlotBayColor = new("#221f26");
+    public static readonly Color SlotBorderColor = new("#6b5a4a");
+    public static readonly Color SlotEmptyTextColor = new("#98a69c");
+    public static readonly Color SlotGlowColor = new("#d3a045");
+    public static readonly Color SlotDropColor = new("#f0cd85");
     public const float SlotGlowOuterAlpha = 0.22f;
     public const float SlotGlowInnerAlpha = 0.55f;
     public const float SlotGlowFillAlpha = 0.08f;
@@ -45,8 +45,9 @@ public static class Anim
 
     // Actors.
     public const double HealFlash = 0.30;
-    public const double DeathAnim = 0.28;
+    public const double DeathAnim = 0.32;
     public const double CorpsePop = 0.22;
+    public const double DeathPetalLife = 0.65;
     public const float LungeDistance = 0.42f;
 
     // Hand and cards.
@@ -85,8 +86,8 @@ public static class Anim
     public const float CardHoverHaloWidth = 6f;
     public const float CardHoverHaloAlpha = 0.30f;
     public const float CardHoverInnerAlpha = 0.65f;
-    public static readonly Color CardHoverColor = new("#f4d27a");
-    public static readonly Color CardHoverInnerColor = new("#fff3c9");
+    public static readonly Color CardHoverColor = new("#e7b85a");
+    public static readonly Color CardHoverInnerColor = new("#fff2cf");
 
     // Tooltips.
     public const float TooltipGap = 10f;         // Space between the hovered card and the tooltip.
