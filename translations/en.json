@@ -29,6 +29,8 @@
   "ui.preview_title": "Turn Preview",
   "ui.preview_note": "This preview runs on a copy of the game state and random state. Nothing changed.",
   "ui.preview_empty": "Nothing happens this turn.",
+  "ui.preview_prefix": "Preview:",
+  "ui.preview_done": "Preview finished. Real state was not changed.",
   "ui.reward_title": "Victory - Choose a Reward Card",
   "ui.reward_hint": "Click a card to add it to your run deck.",
   "ui.cleared_title": "Room Cleared",

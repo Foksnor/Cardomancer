@@ -1,14 +1,48 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using Cardomancer.Core;
 using Godot;
 
 namespace Cardomancer.Game;
 
-/// <summary>Simple angled 3D test room: grid cells, white icon tokens, health bars.</summary>
+/// <summary>Simple angled 3D test room: grid cells, white icon tokens, health bars, and animations.</summary>
 public partial class RoomView : Node3D
 {
+    private sealed class ActorNode
+    {
+        public Node3D Root = null!;
+        public Node3D Visual = null!;
+        public Sprite3D Icon = null!;
+        public MeshInstance3D Ring = null!;
+        public QuadMesh HpFillMesh = null!;
+        public MeshInstance3D HpFill = null!;
+        public float HpBarY;
+        public bool IsMoving;
+    }
+
+    private sealed class CorpseNode
+    {
+        public Node3D Root = null!;
+        public Sprite3D Icon = null!;
+        public QuadMesh HpFillMesh = null!;
+        public MeshInstance3D HpFill = null!;
+        public float HpBarY;
+    }
+
+    private static readonly Color ActorIconColor = Colors.White;
+    private static readonly Color CorpseIconColor = new(0.72f, 0.76f, 0.84f, 0.95f);
+
     private Node3D? _dynamic;
+    private Node3D? _tilesRoot;
+    private int _tilesW;
+    private int _tilesH;
     private bool _built;
     private Camera3D? _camera;
+    private int _gridWidth = 6;
+    private int _gridHeight = 6;
+    private readonly Dictionary<string, ActorNode> _actors = new();
+    private readonly Dictionary<int, CorpseNode> _corpses = new();
 
     public override void _Ready()
     {
@@ -28,8 +62,7 @@ public partial class RoomView : Node3D
             AmbientLightColor = new Color("#c9d4e6"),
             AmbientLightEnergy = 0.85f
         };
-        var worldEnv = new WorldEnvironment { Environment = env };
-        AddChild(worldEnv);
+        AddChild(new WorldEnvironment { Environment = env });
 
         var light = new DirectionalLight3D
         {
@@ -53,109 +86,274 @@ public partial class RoomView : Node3D
         AddChild(_dynamic);
     }
 
-    public void Sync(GameState state, GameData data, Loc loc)
+    private void BuildTiles(int width, int height)
     {
-        if (!_built) BuildStatic();
-        if (_dynamic == null) return;
-        foreach (var child in _dynamic.GetChildren())
-            child.QueueFree();
+        if (_tilesRoot != null)
+        {
+            _tilesRoot.QueueFree();
+            _tilesRoot = null;
+        }
+        _tilesW = width;
+        _tilesH = height;
+        _tilesRoot = new Node3D { Name = "Tiles" };
+        AddChild(_tilesRoot);
 
-        float w = state.GridWidth;
-        float h = state.GridHeight;
-
-        // Base slab.
         var slab = new MeshInstance3D
         {
-            Mesh = new BoxMesh { Size = new Vector3(w + 0.35f, 0.12f, h + 0.35f) },
+            Mesh = new BoxMesh { Size = new Vector3(width + 0.35f, 0.12f, height + 0.35f) },
             Position = new Vector3(0, -0.09f, 0),
             MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color("#060910"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded }
         };
-        _dynamic.AddChild(slab);
+        _tilesRoot.AddChild(slab);
 
         var tileA = new StandardMaterial3D { AlbedoColor = new Color("#232d40"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
         var tileB = new StandardMaterial3D { AlbedoColor = new Color("#1c2535"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
         var boxMesh = new BoxMesh { Size = new Vector3(0.92f, 0.08f, 0.92f) };
-        for (int x = 0; x < state.GridWidth; x++)
+        for (int x = 0; x < width; x++)
         {
-            for (int y = 0; y < state.GridHeight; y++)
+            for (int y = 0; y < height; y++)
             {
                 var tile = new MeshInstance3D
                 {
                     Mesh = boxMesh,
                     MaterialOverride = (x + y) % 2 == 0 ? tileA : tileB,
-                    Position = CellWorld(state, x, y)
+                    Position = CellPosition(x, y)
                 };
-                _dynamic.AddChild(tile);
+                _tilesRoot.AddChild(tile);
             }
         }
+    }
 
-        // Activate camera if it is not current (new viewport).
+    /// <summary>World position of a grid cell. Uses the current grid size.</summary>
+    public Vector3 CellPosition(int x, int y)
+    {
+        return new Vector3(x - (_gridWidth - 1) / 2f, 0f, y - (_gridHeight - 1) / 2f);
+    }
+
+    /// <summary>Updates the room view from a state. animate=true plays death fades and corpse pop-ins.</summary>
+    public void Sync(GameState state, GameData data, Loc loc, bool animate = false)
+    {
+        if (!_built) BuildStatic();
+        if (_dynamic == null) return;
+
+        _gridWidth = state.GridWidth;
+        _gridHeight = state.GridHeight;
+        if (_tilesRoot == null || _tilesW != state.GridWidth || _tilesH != state.GridHeight)
+            BuildTiles(state.GridWidth, state.GridHeight);
         if (_camera != null && !_camera.Current) _camera.MakeCurrent();
 
-        // Actors as white icon tokens with health bars.
+        // Actors.
+        var aliveIds = new HashSet<string>();
         foreach (var actor in state.Actors)
         {
             if (!actor.Alive) continue;
-            var root = new Node3D { Position = CellWorld(state, actor.X, actor.Y) };
-            _dynamic.AddChild(root);
-
-            bool isPlayer = actor.Kind == ActorKinds.Player;
-            Color ringColor = isPlayer ? new Color("#3f8fd1") : new Color("#d9534f");
-            var ring = new MeshInstance3D
+            aliveIds.Add(actor.Id);
+            if (!_actors.TryGetValue(actor.Id, out var node))
             {
-                Mesh = new CylinderMesh { TopRadius = 0.4f, BottomRadius = 0.4f, Height = 0.06f },
-                MaterialOverride = new StandardMaterial3D { AlbedoColor = ringColor.Darkened(0.25f), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded },
-                Position = new Vector3(0, 0.08f, 0)
-            };
-            root.AddChild(ring);
-
-            var icon = new Sprite3D
-            {
-                Texture = IconLibrary.Get(isPlayer ? "player" : "enemy"),
-                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-                Shaded = false,
-                Modulate = Colors.White,
-                PixelSize = 0.0115f,
-                Position = new Vector3(0, 0.62f, 0)
-            };
-            root.AddChild(icon);
-
-            AddHealthBar(root, actor.Hp, actor.MaxHp, isPlayer ? new Color("#4cc38a") : new Color("#e5534b"), 1.25f);
-            AddLabel(root, loc.T(actor.NameKey), 1.62f, Colors.White);
+                node = CreateActorNode(actor, loc, CellPosition(actor.X, actor.Y));
+                _dynamic.AddChild(node.Root);
+                _actors[actor.Id] = node;
+            }
+            if (!node.IsMoving)
+                node.Root.Position = CellPosition(actor.X, actor.Y);
+            UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, actor.Hp, actor.MaxHp);
+        }
+        foreach (var id in _actors.Keys.ToList())
+        {
+            if (aliveIds.Contains(id)) continue;
+            var node = _actors[id];
+            _actors.Remove(id);
+            if (animate)
+                ShrinkThenFree(node.Root, node.Visual, Anim.DeathAnim);
+            else
+                node.Root.QueueFree();
         }
 
         // Corpses: dim white tokens, 1 HP.
+        var corpseIds = new HashSet<int>();
         foreach (var corpse in state.Corpses)
         {
             if (corpse.Hp <= 0) continue;
-            var root = new Node3D { Position = CellWorld(state, corpse.X, corpse.Y) };
-            _dynamic.AddChild(root);
-
-            var icon = new Sprite3D
+            corpseIds.Add(corpse.Id);
+            if (!_corpses.TryGetValue(corpse.Id, out var node))
             {
-                Texture = IconLibrary.Get("corpse"),
-                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-                Shaded = false,
-                Modulate = new Color(0.72f, 0.76f, 0.84f, 0.95f),
-                PixelSize = 0.0085f,
-                Position = new Vector3(0, 0.36f, 0)
-            };
-            root.AddChild(icon);
-
-            AddHealthBar(root, corpse.Hp, corpse.MaxHp, new Color("#9aa7b8"), 0.85f);
-            AddLabel(root, loc.T(corpse.NameKey), 1.12f, new Color("#b9c3d1"), 22);
+                node = CreateCorpseNode(corpse, loc, CellPosition(corpse.X, corpse.Y), animate);
+                _dynamic.AddChild(node.Root);
+                _corpses[corpse.Id] = node;
+            }
+            node.Root.Position = CellPosition(corpse.X, corpse.Y);
+            UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, corpse.Hp, corpse.MaxHp);
+        }
+        foreach (var id in _corpses.Keys.ToList())
+        {
+            if (corpseIds.Contains(id)) continue;
+            var node = _corpses[id];
+            _corpses.Remove(id);
+            if (animate)
+                ShrinkThenFree(node.Root, node.Root, Anim.DeathAnim * 0.8);
+            else
+                node.Root.QueueFree();
         }
     }
 
-    private static Vector3 CellWorld(GameState state, int x, int y)
+    private ActorNode CreateActorNode(ActorState actor, Loc loc, Vector3 position)
     {
-        return new Vector3(x - (state.GridWidth - 1) / 2f, 0f, y - (state.GridHeight - 1) / 2f);
+        var root = new Node3D { Position = position };
+        var visual = new Node3D();
+        root.AddChild(visual);
+
+        bool isPlayer = actor.Kind == ActorKinds.Player;
+        Color ringColor = isPlayer ? new Color("#3f8fd1") : new Color("#d9534f");
+        var ring = new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 0.4f, BottomRadius = 0.4f, Height = 0.06f },
+            MaterialOverride = new StandardMaterial3D { AlbedoColor = ringColor.Darkened(0.25f), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded },
+            Position = new Vector3(0, 0.08f, 0)
+        };
+        visual.AddChild(ring);
+
+        var icon = new Sprite3D
+        {
+            Texture = IconLibrary.Get(isPlayer ? "player" : "enemy"),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Modulate = ActorIconColor,
+            PixelSize = 0.0115f,
+            Position = new Vector3(0, 0.62f, 0)
+        };
+        visual.AddChild(icon);
+
+        AddHealthBar(visual, out var fillMesh, out var fill, isPlayer ? new Color("#4cc38a") : new Color("#e5534b"), 1.25f, actor.Hp, actor.MaxHp);
+        AddLabel(visual, loc.T(actor.NameKey), 1.62f, Colors.White);
+
+        return new ActorNode
+        {
+            Root = root,
+            Visual = visual,
+            Icon = icon,
+            Ring = ring,
+            HpFillMesh = fillMesh,
+            HpFill = fill,
+            HpBarY = 1.25f
+        };
     }
 
-    private static void AddHealthBar(Node3D parent, int hp, int maxHp, Color fillColor, float y)
+    private CorpseNode CreateCorpseNode(CorpseState corpse, Loc loc, Vector3 position, bool animate)
     {
-        float width = 0.86f;
-        float height = 0.13f;
+        var root = new Node3D { Position = position };
+
+        var icon = new Sprite3D
+        {
+            Texture = IconLibrary.Get("corpse"),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Modulate = CorpseIconColor,
+            PixelSize = 0.0085f,
+            Position = new Vector3(0, 0.36f, 0)
+        };
+        root.AddChild(icon);
+
+        AddHealthBar(root, out var fillMesh, out var fill, new Color("#9aa7b8"), 0.85f, corpse.Hp, corpse.MaxHp);
+        AddLabel(root, loc.T(corpse.NameKey), 1.12f, new Color("#b9c3d1"), 22);
+
+        if (animate)
+        {
+            root.Scale = new Vector3(0.01f, 0.01f, 0.01f);
+            var pop = root.CreateTween();
+            pop.TweenProperty(root, "scale", Vector3.One, Anim.CorpsePop).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+        }
+
+        return new CorpseNode
+        {
+            Root = root,
+            Icon = icon,
+            HpFillMesh = fillMesh,
+            HpFill = fill,
+            HpBarY = 0.85f
+        };
+    }
+
+    // ---------------------------------------------------------------- animations
+
+    /// <summary>Slides an actor token to a new cell over the given time.</summary>
+    public async Task MoveActorAsync(string actorId, int x, int y, double duration)
+    {
+        if (!_actors.TryGetValue(actorId, out var node)) return;
+        var to = CellPosition(x, y);
+        var from = node.Root.Position;
+        if (from.DistanceTo(to) < 0.001f) return;
+
+        node.IsMoving = true;
+        var tween = node.Root.CreateTween();
+        tween.TweenProperty(node.Root, "position", to, duration).SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.InOut);
+        await ToSignal(tween, Tween.SignalName.Finished);
+        if (GodotObject.IsInstanceValid(node.Root)) node.Root.Position = to;
+        node.IsMoving = false;
+    }
+
+    /// <summary>Small lunge toward the target position, then back to the cell.</summary>
+    public async Task LungeActorAsync(string actorId, Vector3 targetWorld, double outDuration, double backDuration)
+    {
+        if (!_actors.TryGetValue(actorId, out var node)) return;
+        Vector3 delta = targetWorld - node.Root.Position;
+        delta.Y = 0f;
+        Vector3 dir = delta.LengthSquared() > 0.0001f ? delta.Normalized() : Vector3.Zero;
+        Vector3 rest = Vector3.Zero;
+        Vector3 hit = dir * Anim.LungeDistance + Vector3.Up * 0.14f;
+        var visual = node.Visual;
+        var tween = visual.CreateTween();
+        tween.TweenProperty(visual, "position", hit, outDuration).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(visual, "position", rest, backDuration).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        await ToSignal(tween, Tween.SignalName.Finished);
+        if (GodotObject.IsInstanceValid(visual)) visual.Position = rest;
+    }
+
+    public async Task FlashActorAsync(string actorId, Color color, double duration)
+    {
+        if (!_actors.TryGetValue(actorId, out var node)) return;
+        await FlashSpriteAsync(node.Icon, ActorIconColor, color, duration);
+    }
+
+    public async Task FlashCorpseAsync(int corpseId, Color color, double duration)
+    {
+        if (!_corpses.TryGetValue(corpseId, out var node)) return;
+        await FlashSpriteAsync(node.Icon, CorpseIconColor, color, duration);
+    }
+
+    private async Task FlashSpriteAsync(Sprite3D icon, Color baseColor, Color flashColor, double duration)
+    {
+        if (!GodotObject.IsInstanceValid(icon)) return;
+        double inTime = System.Math.Min(0.06, duration * 0.3);
+        double outTime = System.Math.Max(0.02, duration - inTime);
+        var tween = icon.CreateTween();
+        tween.TweenProperty(icon, "modulate", flashColor, inTime);
+        tween.Parallel().TweenProperty(icon, "scale", new Vector3(1.3f, 1.3f, 1.3f), inTime);
+        tween.TweenProperty(icon, "modulate", baseColor, outTime);
+        tween.Parallel().TweenProperty(icon, "scale", Vector3.One, outTime);
+        await ToSignal(tween, Tween.SignalName.Finished);
+        if (GodotObject.IsInstanceValid(icon))
+        {
+            icon.Modulate = baseColor;
+            icon.Scale = Vector3.One;
+        }
+    }
+
+    private static void ShrinkThenFree(Node3D root, Node3D scaleNode, double duration)
+    {
+        var tween = scaleNode.CreateTween();
+        tween.TweenProperty(scaleNode, "scale", Vector3.Zero, duration).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.In);
+        tween.TweenCallback(Callable.From(() =>
+        {
+            if (GodotObject.IsInstanceValid(root)) root.QueueFree();
+        }));
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private static void AddHealthBar(Node3D parent, out QuadMesh fillMesh, out MeshInstance3D fill, Color fillColor, float y, int hp, int maxHp)
+    {
+        const float width = 0.86f;
+        const float height = 0.13f;
         const float z = 0.02f;
 
         var bg = new MeshInstance3D
@@ -172,23 +370,34 @@ public partial class RoomView : Node3D
         };
         parent.AddChild(bg);
 
-        float ratio = maxHp <= 0 ? 0f : Mathf.Clamp((float)hp / maxHp, 0f, 1f);
-        if (ratio > 0f)
+        fillMesh = new QuadMesh { Size = new Vector2(0.01f, height - 0.05f) };
+        fill = new MeshInstance3D
         {
-            float fillWidth = (width - 0.05f) * ratio;
-            var fill = new MeshInstance3D
+            Mesh = fillMesh,
+            MaterialOverride = new StandardMaterial3D
             {
-                Mesh = new QuadMesh { Size = new Vector2(fillWidth, height - 0.05f) },
-                MaterialOverride = new StandardMaterial3D
-                {
-                    AlbedoColor = fillColor,
-                    ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                    BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-                    NoDepthTest = true
-                },
-                Position = new Vector3(-(width - 0.05f) / 2f + fillWidth / 2f, y, z + 0.02f)
-            };
-            parent.AddChild(fill);
+                AlbedoColor = fillColor,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
+                NoDepthTest = true
+            },
+            Position = new Vector3(0, y, z + 0.02f)
+        };
+        parent.AddChild(fill);
+        UpdateHealthBar(fillMesh, fill, y, hp, maxHp);
+    }
+
+    private static void UpdateHealthBar(QuadMesh fillMesh, MeshInstance3D fill, float y, int hp, int maxHp)
+    {
+        const float maxFillWidth = 0.81f;
+        const float fillHeight = 0.08f;
+        float ratio = maxHp <= 0 ? 0f : Mathf.Clamp((float)hp / maxHp, 0f, 1f);
+        float w = maxFillWidth * ratio;
+        fill.Visible = w > 0.001f;
+        if (w > 0.001f)
+        {
+            fillMesh.Size = new Vector2(w, fillHeight);
+            fill.Position = new Vector3(-maxFillWidth / 2f + w / 2f, y, 0.04f);
         }
     }
 

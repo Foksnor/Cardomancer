@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Cardomancer.Core;
 using Godot;
 
@@ -10,6 +12,12 @@ public partial class GameRoot : Control
     private static readonly Color TextColor = new("#e6edf5");
     private static readonly Color MutedColor = new("#9aa7b8");
     private static readonly Color GoldColor = new("#e0b341");
+
+    private const float HandLeft = 326f;
+    private const float HandRight = 1092f;
+    private const float HandY = 536f;
+
+    private sealed record AnimFrame(GameEvent Event, GameState After);
 
     private GameData _data = null!;
     private Loc _loc = null!;
@@ -29,6 +37,7 @@ public partial class GameRoot : Control
     private Button _endTurnBtn = null!;
     private Button _previewBtn = null!;
 
+    private Control _fxLayer = null!;
     private Control _overlayLayer = null!;
     private PanelContainer _tooltip = null!;
     private VBoxContainer _tooltipBox = null!;
@@ -38,9 +47,6 @@ public partial class GameRoot : Control
     private Label _pileBanner = null!;
     private GridContainer _pileGrid = null!;
     private ScrollContainer _pileScroll = null!;
-
-    private Control _previewOverlay = null!;
-    private VBoxContainer _previewList = null!;
 
     private Control _rewardOverlay = null!;
     private Control _rewardRow = null!;
@@ -53,11 +59,30 @@ public partial class GameRoot : Control
     private Button _resumeBtn = null!;
     private Label _startError = null!;
 
+    // Hand views, keyed by card uid, so cards persist across frames and can animate.
+    private readonly Dictionary<int, CardView> _handViews = new();
+    private readonly Dictionary<int, Tween> _handTweens = new();
+
+    // Input lock and animation state.
+    private bool _inputLocked;
+    private CardView? _liftCard;
+    private int _liftSlot = -1;
+    private Vector2 _liftHome;
+    private Tween? _liftTween;
+
+    // Dragging state.
     private bool _dragging;
+    private int _dragUid = -1;
     private int _dragHandIndex = -1;
     private CardView? _dragGhost;
     private CardView? _dragSource;
     private Vector2 _mousePos = new(640, 360);
+    private Vector2 _lastDragMouse;
+    private float _dragVelocityX;
+    private float _dragTilt;
+    private int _dragInsert;
+    private bool _dragOverHand;
+    private SlotView? _hoverSlot;
 
     public override void _Ready()
     {
@@ -165,12 +190,15 @@ public partial class GameRoot : Control
         _discardBtn.Pressed += () => OpenPile(draw: false);
         AddChild(_discardBtn);
 
+        // Effects layer (drag ghost, flying cards, lifted slot cards), below overlays and tooltip.
+        _fxLayer = new Control { Name = "Fx", Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
+        AddChild(_fxLayer);
+
         // Overlays and tooltips.
         _overlayLayer = new Control { Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
         AddChild(_overlayLayer);
 
         BuildPileOverlay();
-        BuildPreviewOverlay();
         BuildRewardOverlay();
         BuildResultOverlay();
         BuildStartOverlay();
@@ -344,37 +372,6 @@ public partial class GameRoot : Control
         box.AddChild(returnRow);
     }
 
-    private void BuildPreviewOverlay()
-    {
-        var (root, box) = CreateOverlay(new Vector2(210, 40), new Vector2(860, 640));
-        _previewOverlay = root;
-
-        box.AddChild(MakeLabel(_loc.T("ui.preview_title"), 22, TextColor));
-        box.AddChild(MakeLabel(_loc.T("ui.preview_note"), 12, MutedColor, wrap: true, minWidth: 810));
-
-        var scroll = new ScrollContainer
-        {
-            CustomMinimumSize = new Vector2(820, 480),
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
-            SizeFlagsVertical = SizeFlags.ExpandFill
-        };
-        _previewList = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        _previewList.AddThemeConstantOverride("separation", 4);
-        scroll.AddChild(_previewList);
-        box.AddChild(scroll);
-
-        var closeRow = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var closeBtn = MakeButton(_loc.T("ui.close"), new Vector2(180, 38));
-        closeBtn.Pressed += () =>
-        {
-            _previewOverlay.Visible = false;
-            HideTooltip();
-        };
-        closeRow.AddChild(closeBtn);
-        box.AddChild(closeRow);
-    }
-
     private void BuildRewardOverlay()
     {
         var (root, box) = CreateOverlay(new Vector2(120, 40), new Vector2(1040, 640));
@@ -459,7 +456,6 @@ public partial class GameRoot : Control
     private void HideOverlays()
     {
         _pileOverlay.Visible = false;
-        _previewOverlay.Visible = false;
         _rewardOverlay.Visible = false;
         _resultOverlay.Visible = false;
         _startOverlay.Visible = false;
@@ -517,102 +513,737 @@ public partial class GameRoot : Control
         }
     }
 
-    private void OnEndTurnPressed()
+    private void LockInput(bool locked)
     {
-        if (_state == null || _state.Phase != Phases.Player) return;
-        var events = new List<GameEvent>();
-        _engine.EndTurn(_state, events);
-
-        if (_state.Phase == Phases.RoundComplete)
+        _inputLocked = locked;
+        if (locked) HideTooltip();
+        if (_endTurnBtn == null) return;
+        if (_state == null)
         {
+            _endTurnBtn.Disabled = locked;
+            _previewBtn.Disabled = locked;
+            _drawBtn.Disabled = locked;
+            _discardBtn.Disabled = locked;
+            return;
+        }
+        UpdateButtons(_state);
+    }
+
+    private void UpdateButtons(GameState state)
+    {
+        bool playerPhase = state.Phase == Phases.Player;
+        _endTurnBtn.Disabled = _inputLocked || !playerPhase;
+        _previewBtn.Disabled = _inputLocked || !playerPhase;
+        _drawBtn.Disabled = _inputLocked;
+        _discardBtn.Disabled = _inputLocked;
+    }
+
+    private async void OnEndTurnPressed()
+    {
+        if (_state == null || _state.Phase != Phases.Player || _inputLocked || _dragging) return;
+        HideTooltip();
+        LockInput(true);
+        try
+        {
+            var start = SaveSerializer.Clone(_state);
+            List<AnimFrame> frames = Record(() => _engine.EndTurn(_state), skipDrawFrames: false);
+
+            bool roundComplete = _state.Phase == Phases.RoundComplete;
             int completedTurn = _state.Turn;
-            // Save after the full round (with random state), then draw for the next turn.
-            TrySave();
-            _engine.StartNextTurn(_state);
+            if (roundComplete)
+            {
+                // Save after the full round (with random state), then draw for the next turn.
+                TrySave();
+                _engine.StartNextTurn(_state);
+            }
+            else
+            {
+                TrySave();
+            }
+
+            await PlayTimelineAsync(start, frames, preview: false);
+            ClearLiftImmediate();
+            LockInput(false);
             Refresh();
-            _statusLabel.Text = _loc.T("ui.round_resolved", completedTurn.ToString());
+
+            if (roundComplete)
+            {
+                _statusLabel.Text = _loc.T("ui.round_resolved", completedTurn.ToString());
+            }
+            else if (_state.Phase == Phases.Won)
+            {
+                ShowRewardOverlay();
+            }
+            else if (_state.Phase == Phases.Lost)
+            {
+                ShowResultOverlay(cleared: false);
+            }
+        }
+        catch (System.Exception ex)
+        {
+            GD.PushError("Turn animation failed: " + ex);
+            _engine.EventObserver = null;
+            ClearLiftImmediate();
+            LockInput(false);
+            Refresh();
+        }
+    }
+
+    private async void OnPreviewPressed()
+    {
+        if (_state == null || _state.Phase != Phases.Player || _inputLocked || _dragging) return;
+        HideTooltip();
+        LockInput(true);
+        try
+        {
+            var start = SaveSerializer.Clone(_state);
+            // PreviewTurn runs End Turn and the next draw on a deep copy. The real state is not changed.
+            List<AnimFrame> frames = Record(() => _engine.PreviewTurn(_state), skipDrawFrames: true);
+            await PlayTimelineAsync(start, frames, preview: true);
+            ClearLiftImmediate();
+            LockInput(false);
+            Refresh();
+            _statusLabel.Text = _loc.T("ui.preview_done");
+        }
+        catch (System.Exception ex)
+        {
+            GD.PushError("Preview animation failed: " + ex);
+            _engine.EventObserver = null;
+            ClearLiftImmediate();
+            LockInput(false);
+            Refresh();
+        }
+    }
+
+    private List<AnimFrame> Record(Action action, bool skipDrawFrames)
+    {
+        var frames = new List<AnimFrame>();
+        _engine.EventObserver = (ev, st) =>
+        {
+            if (skipDrawFrames && (ev.Key == "event.turn_start" || ev.Key == "event.reshuffle" || ev.Key == "event.draw"))
+                return;
+            frames.Add(new AnimFrame(ev, SaveSerializer.Clone(st)));
+        };
+        try
+        {
+            action();
+        }
+        finally
+        {
+            _engine.EventObserver = null;
+        }
+        return frames;
+    }
+
+    // ------------------------------------------------------------------ turn animation timeline
+
+    private async Task PlayTimelineAsync(GameState start, List<AnimFrame> frames, bool preview)
+    {
+        var before = SaveSerializer.Clone(start);
+        int enemyIdx = frames.FindIndex(f => f.Event.Key == "event.enemy_phase");
+        int playerEnd = enemyIdx >= 0 ? enemyIdx : frames.Count;
+
+        // Player side: events are already in slot order (left to right), each awaited to completion.
+        for (int i = 0; i < playerEnd; i++)
+        {
+            await PlaySequentialFrameAsync(before, frames[i], preview);
+            before = frames[i].After;
+        }
+
+        if (enemyIdx < 0)
+        {
+            await CloseLiftAsync();
             return;
         }
 
-        TrySave();
-        Refresh();
-        if (_state.Phase == Phases.Won)
+        await CloseLiftAsync();
+        var phaseFrame = frames[enemyIdx];
+        SetEventStatus(phaseFrame.Event, preview);
+        SyncBoard(phaseFrame.After, animate: true);
+        await WaitSeconds(Anim.PhaseBeat);
+
+        var enemyFrames = frames.Skip(enemyIdx + 1).ToList();
+        var trailing = new List<AnimFrame>();
+        while (enemyFrames.Count > 0)
         {
-            ShowRewardOverlay();
+            string key = enemyFrames[^1].Event.Key;
+            if (key != "event.win" && key != "event.lost") break;
+            trailing.Insert(0, enemyFrames[^1]);
+            enemyFrames.RemoveAt(enemyFrames.Count - 1);
         }
-        else if (_state.Phase == Phases.Lost)
+
+        var enemyPhaseStart = phaseFrame.After;
+
+        // Split enemy events into one block per enemy, starting at event.act.
+        var blocks = new List<List<AnimFrame>>();
+        List<AnimFrame>? current = null;
+        foreach (var frame in enemyFrames)
         {
-            ShowResultOverlay(cleared: false);
+            if (frame.Event.Key == "event.act")
+            {
+                current = new List<AnimFrame>();
+                blocks.Add(current);
+            }
+            if (current == null)
+            {
+                await PlaySequentialFrameAsync(before, frame, preview);
+                before = frame.After;
+                continue;
+            }
+            current.Add(frame);
         }
+
+        if (blocks.Count > 0)
+        {
+            // All enemies animate at the same time to keep the enemy phase short.
+            var display = SaveSerializer.Clone(enemyPhaseStart);
+            var tasks = new List<Task>();
+            foreach (var block in blocks)
+                tasks.Add(PlayEnemyTrackAsync(display, enemyPhaseStart, block, preview));
+            await Task.WhenAll(tasks);
+        }
+
+        if (enemyFrames.Count > 0)
+            before = enemyFrames[^1].After;
+
+        foreach (var frame in trailing)
+        {
+            await PlaySequentialFrameAsync(before, frame, preview);
+            before = frame.After;
+        }
+        await CloseLiftAsync();
     }
 
-    private void OnPreviewPressed()
+    private void SetEventStatus(GameEvent ev, bool preview)
     {
-        if (_state == null || _state.Phase != Phases.Player) return;
-        HideTooltip();
-        var events = _engine.PreviewTurn(_state);
-        ClearChildren(_previewList);
-        if (events.Count == 0)
+        string text = _loc.T(ev.Key, ev.Args.Cast<object?>().ToArray());
+        if (preview) text = _loc.T("ui.preview_prefix") + " " + text;
+        _statusLabel.Text = text;
+    }
+
+    private async Task PlaySequentialFrameAsync(GameState before, AnimFrame frame, bool preview)
+    {
+        var ev = frame.Event;
+        var after = frame.After;
+        SetEventStatus(ev, preview);
+
+        switch (ev.Key)
         {
-            _previewList.AddChild(MakeLabel(_loc.T("ui.preview_empty"), 14, MutedColor, wrap: true, minWidth: 780));
-        }
-        else
-        {
-            foreach (var ev in events)
+            case "event.play_card":
             {
-                Color color = EventColor(ev.Key);
-                var label = MakeLabel(_loc.T(ev.Key, ev.Args.Cast<object?>().ToArray()), 13, color, wrap: true, minWidth: 780);
-                _previewList.AddChild(label);
+                await CloseLiftAsync();
+                var actor = FindActorByName(before, Arg(ev, 0));
+                if (actor != null && actor.Kind == ActorKinds.Player && actor.Slots.Count > 0)
+                {
+                    int slotIdx = ParseSlotNumber(ev, 2);
+                    if (slotIdx >= 0 && slotIdx < _slotViews.Length)
+                    {
+                        StartSlotLift(slotIdx);
+                        Color pulse = GoldColor;
+                        if (slotIdx < actor.Slots.Count && actor.Slots[slotIdx].Enhancement != null && actor.Slots[slotIdx].Charges > 0)
+                            pulse = SlotView.EnhancementColor(actor.Slots[slotIdx].Enhancement!.Value);
+                        _slotViews[slotIdx].Pulse(pulse, Anim.SlotPulse);
+                    }
+                    await WaitSeconds(Anim.SlotLiftOut);
+                }
+                else
+                {
+                    await WaitSeconds(Anim.EventBeat);
+                }
+                break;
+            }
+            case "event.shock":
+            {
+                PulseSlotFromEvent(before, ev, 3, EnhancementType.Shock);
+                await WaitSeconds(Anim.EventBeat);
+                break;
+            }
+            case "event.fire_bonus":
+            {
+                PulseSlotFromEvent(before, ev, 3, EnhancementType.Fire);
+                await WaitSeconds(Anim.EventBeat);
+                break;
+            }
+            case "event.retrigger":
+            {
+                PulseSlotFromEvent(before, ev, 3, EnhancementType.Retrigger);
+                await WaitSeconds(Anim.EventBeat + 0.06);
+                break;
+            }
+            case "event.damage":
+            {
+                await PlayAttackAsync(before, Arg(ev, 0), Arg(ev, 2));
+                break;
+            }
+            case "event.heal":
+            {
+                var actor = FindActorByName(before, Arg(ev, 0));
+                if (actor != null)
+                    await _room.FlashActorAsync(actor.Id, new Color("#7dffa8"), Anim.HealFlash);
+                else
+                    await WaitSeconds(Anim.HealFlash);
+                break;
+            }
+            case "event.move":
+            {
+                var mover = FindActorByName(before, Arg(ev, 0));
+                if (mover != null && int.TryParse(Arg(ev, 1), out int mx) && int.TryParse(Arg(ev, 2), out int my))
+                    await _room.MoveActorAsync(mover.Id, mx, my, Anim.MovePerTile);
+                else
+                    await WaitSeconds(Anim.MovePerTile);
+                break;
+            }
+            case "event.enhance":
+            {
+                var actor = FindActorByName(before, Arg(ev, 0));
+                if (actor != null && actor.Kind == ActorKinds.Player)
+                {
+                    EnhancementType? type = ParseEnhancementName(Arg(ev, 2));
+                    Color color = type != null ? SlotView.EnhancementColor(type.Value) : GoldColor;
+                    PulseSlotFromEvent(before, ev, 1, null, color, 0.04f);
+                }
+                await WaitSeconds(Anim.EventBeat + 0.1);
+                break;
+            }
+            case "event.discard_hand":
+            {
+                var actor = FindActorByName(before, Arg(ev, 0));
+                SyncBoard(after, animate: true);
+                await WaitSeconds(actor != null && actor.Kind == ActorKinds.Player ? Anim.HandDiscard : Anim.EventBeat * 0.5);
+                return;
+            }
+            case "event.discard_card":
+            {
+                var actor = FindActorByName(before, Arg(ev, 0));
+                SyncBoard(after, animate: true);
+                await WaitSeconds(actor != null && actor.Kind == ActorKinds.Player ? Anim.HandDiscard : Anim.EventBeat * 0.5);
+                return;
+            }
+            case "event.death":
+            {
+                SyncBoard(after, animate: true);
+                await WaitSeconds(Anim.DeathAnim);
+                return;
+            }
+            case "event.corpse_xp":
+            case "event.corpse_destroyed":
+            {
+                await WaitSeconds(Anim.DeathAnim * 0.7);
+                break;
+            }
+            case "event.player_down":
+            case "event.win":
+            case "event.lost":
+            {
+                await WaitSeconds(Anim.PhaseBeat);
+                break;
+            }
+            case "event.act":
+            case "event.place":
+            case "event.pending_draw":
+            {
+                await WaitSeconds(Anim.EventBeat * 0.6);
+                break;
+            }
+            case "event.turn_start":
+            case "event.draw":
+            case "event.reshuffle":
+                return;
+            default:
+            {
+                await WaitSeconds(Anim.EventBeat);
+                break;
             }
         }
-        _previewOverlay.Visible = true;
+        SyncBoard(after, animate: true);
     }
 
-    private static Color EventColor(string key)
+    private async Task PlayAttackAsync(GameState state, string sourceName, string victimName)
     {
-        if (key.Contains("damage") || key.Contains("shock") || key.Contains("death") || key.Contains("player_down") || key.Contains("lost"))
-            return new Color("#f0a09a");
-        if (key.Contains("heal") || key.Contains("win") || key.Contains("corpse_xp"))
-            return new Color("#8fe0ac");
-        if (key.StartsWith("event.act") || key.StartsWith("event.place") || key.Contains("enemy"))
-            return new Color("#f0b27a");
-        if (key.Contains("play_card") || key.Contains("fire_bonus") || key.Contains("retrigger") || key.Contains("enhance"))
-            return new Color("#e6edf5");
-        return new Color("#b9c7da");
+        var source = FindActorByName(state, sourceName);
+        var victimActor = FindActorByName(state, victimName);
+        var victimCorpse = victimActor == null ? FindCorpseByName(state, victimName) : null;
+        Task lunge = Task.CompletedTask;
+        Task flash = Task.CompletedTask;
+
+        if (source != null)
+        {
+            if (victimActor != null)
+            {
+                var target = _room.CellPosition(victimActor.X, victimActor.Y);
+                lunge = _room.LungeActorAsync(source.Id, target, Anim.AttackLungeOut, Anim.AttackLungeBack);
+                flash = _room.FlashActorAsync(victimActor.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+            }
+            else if (victimCorpse != null)
+            {
+                var target = _room.CellPosition(victimCorpse.X, victimCorpse.Y);
+                lunge = _room.LungeActorAsync(source.Id, target, Anim.AttackLungeOut, Anim.AttackLungeBack);
+                flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+            }
+        }
+
+        await Task.WhenAll(lunge, flash);
+        double used = Math.Max(Anim.AttackLungeOut + Anim.AttackLungeBack, Anim.AttackHitFlash);
+        if (Anim.AttackTime > used) await WaitSeconds(Anim.AttackTime - used);
     }
 
-    private void OnHandCardInput(CardView card, int handIndex, InputEvent ev)
+    /// <summary>Plays one enemy's events. All enemy tracks run at the same time on a shared display state.</summary>
+    private async Task PlayEnemyTrackAsync(GameState display, GameState enemyPhaseStart, List<AnimFrame> track, bool preview)
+    {
+        string enemyId = "";
+        foreach (var frame in track)
+        {
+            var ev = frame.Event;
+            var after = frame.After;
+            SetEventStatus(ev, preview);
+
+            if (ev.Key == "event.act")
+            {
+                var enemy = FindActorByName(enemyPhaseStart, Arg(ev, 0));
+                if (enemy != null) enemyId = enemy.Id;
+                SyncBoard(display, animate: true);
+                await WaitSeconds(Anim.EventBeat * 0.5);
+                continue;
+            }
+
+            var snapActor = after.Actors.FirstOrDefault(a => a.Id == enemyId);
+            var dispActor = display.Actors.FirstOrDefault(a => a.Id == enemyId);
+            var dispPlayer = _engine.Player(display);
+
+            switch (ev.Key)
+            {
+                case "event.move":
+                {
+                    if (dispActor != null && int.TryParse(Arg(ev, 1), out int mx) && int.TryParse(Arg(ev, 2), out int my))
+                        await _room.MoveActorAsync(dispActor.Id, mx, my, Anim.MovePerTile);
+                    else
+                        await WaitSeconds(Anim.MovePerTile);
+                    CopyActor(snapActor, dispActor);
+                    SyncBoard(display, animate: true);
+                    break;
+                }
+                case "event.damage":
+                {
+                    string victimName = Arg(ev, 2);
+                    var victimActor = FindActorByName(display, victimName);
+                    var victimCorpse = victimActor == null ? FindCorpseByName(display, victimName) : null;
+                    if (dispActor != null)
+                    {
+                        Task lunge = Task.CompletedTask;
+                        Task flash = Task.CompletedTask;
+                        if (victimActor != null)
+                        {
+                            lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimActor.X, victimActor.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
+                            flash = _room.FlashActorAsync(victimActor.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                        }
+                        else if (victimCorpse != null)
+                        {
+                            lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimCorpse.X, victimCorpse.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
+                            flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                        }
+                        await Task.WhenAll(lunge, flash);
+                        double used = Math.Max(Anim.AttackLungeOut + Anim.AttackLungeBack, Anim.AttackHitFlash);
+                        if (Anim.AttackTime > used) await WaitSeconds(Anim.AttackTime - used);
+                    }
+                    if (int.TryParse(Arg(ev, 1), out int amount))
+                    {
+                        if (victimActor != null)
+                            victimActor.Hp = Math.Max(0, victimActor.Hp - amount);
+                        else if (victimCorpse != null)
+                            victimCorpse.Hp = Math.Max(0, victimCorpse.Hp - amount);
+                    }
+                    SyncBoard(display, animate: true);
+                    break;
+                }
+                case "event.player_down":
+                {
+                    if (dispPlayer != null) dispPlayer.Alive = false;
+                    SyncBoard(display, animate: true);
+                    await WaitSeconds(Anim.EventBeat);
+                    break;
+                }
+                case "event.heal":
+                {
+                    CopyActor(snapActor, dispActor);
+                    if (dispActor != null)
+                        await _room.FlashActorAsync(dispActor.Id, new Color("#7dffa8"), Anim.HealFlash);
+                    SyncBoard(display, animate: true);
+                    break;
+                }
+                case "event.play_card":
+                case "event.fire_bonus":
+                case "event.retrigger":
+                case "event.shock":
+                {
+                    CopyActor(snapActor, dispActor);
+                    SyncBoard(display, animate: true);
+                    await WaitSeconds(ev.Key == "event.play_card" ? Anim.EventBeat + 0.08 : Anim.EventBeat * 0.6);
+                    break;
+                }
+                default:
+                {
+                    CopyActor(snapActor, dispActor);
+                    SyncBoard(display, animate: true);
+                    await WaitSeconds(Anim.EventBeat * 0.6);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static void CopyActor(ActorState? src, ActorState? dst)
+    {
+        if (src == null || dst == null) return;
+        dst.X = src.X;
+        dst.Y = src.Y;
+        dst.Hp = src.Hp;
+        dst.MaxHp = src.MaxHp;
+        dst.Xp = src.Xp;
+        dst.Alive = src.Alive;
+        dst.PendingDraw = src.PendingDraw;
+        dst.Hand = src.Hand.Select(CopyCard).ToList();
+        dst.DrawPile = src.DrawPile.Select(CopyCard).ToList();
+        dst.Discard = src.Discard.Select(CopyCard).ToList();
+        dst.Slots = src.Slots.Select(s => new SlotState
+        {
+            Card = s.Card != null ? CopyCard(s.Card) : null,
+            Enhancement = s.Enhancement,
+            Charges = s.Charges
+        }).ToList();
+    }
+
+    private static CardInstance CopyCard(CardInstance card) => new() { Uid = card.Uid, DefId = card.DefId };
+
+    private static string Arg(GameEvent ev, int index) => index >= 0 && index < ev.Args.Count ? ev.Args[index] : "";
+
+    private int ParseSlotNumber(GameEvent ev, int argIndex)
+    {
+        if (!int.TryParse(Arg(ev, argIndex), out int slotNumber)) return -1;
+        int index = slotNumber - 1;
+        return index >= 0 && index < _slotViews.Length ? index : -1;
+    }
+
+    private EnhancementType? ParseEnhancementName(string localized)
+    {
+        if (string.IsNullOrEmpty(localized)) return null;
+        foreach (EnhancementType type in Enum.GetValues<EnhancementType>())
+            if (_loc.T("enhancement." + type.ToString().ToLowerInvariant()) == localized) return type;
+        return null;
+    }
+
+    private void PulseSlotFromEvent(GameState state, GameEvent ev, int slotArgIndex, EnhancementType? type, Color? colorOverride = null, float scaleAmount = 0.03f)
+    {
+        var actor = FindActorByName(state, Arg(ev, 0));
+        if (actor == null || actor.Kind != ActorKinds.Player) return;
+        int idx = ParseSlotNumber(ev, slotArgIndex);
+        if (idx < 0) return;
+        Color color = colorOverride ?? (type != null ? SlotView.EnhancementColor(type.Value) : GoldColor);
+        _slotViews[idx].Pulse(color, Anim.SlotPulse, scaleAmount);
+    }
+
+    private ActorState? FindActorByName(GameState state, string localizedName)
+    {
+        if (string.IsNullOrEmpty(localizedName)) return null;
+        return state.Actors
+            .Where(a => _loc.T(a.NameKey) == localizedName)
+            .OrderByDescending(a => a.Alive)
+            .FirstOrDefault();
+    }
+
+    private CorpseState? FindCorpseByName(GameState state, string localizedName)
+    {
+        if (string.IsNullOrEmpty(localizedName)) return null;
+        return state.Corpses.FirstOrDefault(c => c.Hp > 0 && _loc.T(c.NameKey) == localizedName);
+    }
+
+    private async Task WaitSeconds(double seconds)
+    {
+        if (seconds <= 0) return;
+        await ToSignal(GetTree().CreateTimer(seconds), SceneTreeTimer.SignalName.Timeout);
+    }
+
+    // ------------------------------------------------------------------ slot lift
+
+    private void StartSlotLift(int slotIndex)
+    {
+        if (slotIndex < 0 || slotIndex >= _slotViews.Length) return;
+        var slot = _slotViews[slotIndex];
+        var cardView = slot.Card;
+        if (cardView == null || cardView.Def == null) return;
+
+        Rect2 rect = slot.CardRect();
+        _liftHome = rect.Position;
+        _liftSlot = slotIndex;
+        cardView.Visible = false;
+
+        var lift = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 70 };
+        _fxLayer.AddChild(lift);
+        lift.Setup(cardView.Def, _cardText, compact: true);
+        lift.Size = SlotView.CardSize;
+        lift.Position = rect.Position;
+        lift.PivotOffset = lift.Size * 0.5f;
+        _liftCard = lift;
+
+        _liftTween?.Kill();
+        var tween = lift.CreateTween();
+        tween.SetParallel(true);
+        tween.TweenProperty(lift, "position", rect.Position + new Vector2(0, -18), Anim.SlotLift).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(lift, "scale", new Vector2(1.12f, 1.12f), Anim.SlotLift).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+        _liftTween = tween;
+    }
+
+    private async Task CloseLiftAsync()
+    {
+        if (_liftCard == null) return;
+        var lift = _liftCard;
+        _liftCard = null;
+        _liftTween?.Kill();
+        _liftTween = null;
+        RevealLiftedSlotCard();
+        if (!GodotObject.IsInstanceValid(lift)) return;
+
+        var tween = lift.CreateTween();
+        tween.SetParallel(true);
+        tween.TweenProperty(lift, "position", _liftHome, Anim.SlotLiftReturn).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.In);
+        tween.TweenProperty(lift, "scale", Vector2.One, Anim.SlotLiftReturn);
+        tween.TweenProperty(lift, "modulate", new Color(1, 1, 1, 0f), Anim.SlotLiftReturn);
+        await ToSignal(tween, Tween.SignalName.Finished);
+        if (GodotObject.IsInstanceValid(lift)) lift.QueueFree();
+    }
+
+    private void RevealLiftedSlotCard()
+    {
+        if (_liftSlot >= 0 && _liftSlot < _slotViews.Length)
+        {
+            var card = _slotViews[_liftSlot].Card;
+            if (card != null && GodotObject.IsInstanceValid(card)) card.Visible = true;
+        }
+        _liftSlot = -1;
+    }
+
+    private void ClearLiftImmediate()
+    {
+        _liftTween?.Kill();
+        _liftTween = null;
+        if (_liftCard != null && GodotObject.IsInstanceValid(_liftCard)) _liftCard.QueueFree();
+        _liftCard = null;
+        RevealLiftedSlotCard();
+    }
+
+    // ------------------------------------------------------------------ hand input and dragging
+
+    private static float HandSpacing(int count)
+    {
+        return count > 1 ? Mathf.Min(110f, (HandRight - HandLeft - CardView.FullSize.X) / (count - 1)) : 0f;
+    }
+
+    private static Vector2 HandSlotPos(int index, int count)
+    {
+        return new Vector2(HandLeft + index * HandSpacing(count), HandY);
+    }
+
+    private static bool IsOverHand(Vector2 point)
+    {
+        return point.Y > 480f && point.X > HandLeft - 80f && point.X < HandRight + 80f;
+    }
+
+    private void OnHandCardInput(CardView card, int uid, InputEvent ev)
     {
         if (ev is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left && mb.Pressed)
         {
-            if (_state == null || _state.Phase != Phases.Player) return;
-            StartDrag(card, handIndex);
+            if (_state == null || _state.Phase != Phases.Player || _inputLocked || _dragging) return;
+            var player = _engine.Player(_state);
+            if (player == null) return;
+            int index = player.Hand.FindIndex(c => c.Uid == uid);
+            if (index < 0) return;
+            StartDrag(card, index, uid);
             AcceptEvent();
         }
     }
 
-    private void StartDrag(CardView card, int handIndex)
+    private void StartDrag(CardView card, int handIndex, int uid)
     {
         _dragging = true;
+        _dragUid = uid;
         _dragHandIndex = handIndex;
         _dragSource = card;
-        card.Modulate = new Color(1, 1, 1, 0.35f);
+        card.Visible = false;
         HideTooltip();
 
-        _dragGhost = new CardView { MouseFilter = MouseFilterEnum.Ignore, Modulate = new Color(1, 1, 1, 0.95f) };
-        _overlayLayer.AddChild(_dragGhost);
+        _dragGhost = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 50 };
+        _fxLayer.AddChild(_dragGhost);
         _dragGhost.Setup(card.Def, _cardText, compact: false);
         _dragGhost.Size = CardView.FullSize;
-        UpdateDragVisual();
+        _dragGhost.PivotOffset = CardView.FullSize * 0.5f;
+        _dragGhost.Scale = new Vector2((float)Anim.DragLiftScale, (float)Anim.DragLiftScale);
+        _dragGhost.Position = card.Position;
+        _dragGhost.Rotation = 0f;
+
+        _lastDragMouse = _mousePos;
+        _dragVelocityX = 0f;
+        _dragTilt = 0f;
+        var player = _engine.Player(_state!);
+        int count = player?.Hand.Count ?? 1;
+        _dragOverHand = IsOverHand(_mousePos);
+        _dragInsert = ComputeDragInsert(handIndex, count);
+        ApplyDragPreview();
+        UpdateSlotHover();
     }
 
-    private void UpdateDragVisual()
+    private int ComputeDragInsert(int dragIndex, int handCount)
     {
-        if (_dragGhost == null) return;
-        _dragGhost.Position = _mousePos - new Vector2(54, 34);
+        int remaining = Math.Max(0, handCount - 1);
+        if (remaining <= 0) return 0;
+        float spacing = HandSpacing(remaining);
+        int insert = 0;
+        for (int k = 0; k < remaining; k++)
+        {
+            float center = HandLeft + k * spacing + CardView.FullSize.X * 0.5f;
+            if (_mousePos.X > center) insert++;
+        }
+        return Mathf.Clamp(insert, 0, remaining);
+    }
+
+    private void ApplyDragPreview()
+    {
+        if (_state == null) return;
+        var player = _engine.Player(_state);
+        if (player == null) return;
+        int n = player.Hand.Count;
+        if (n <= 0) return;
+        int remaining = n - 1;
+        bool over = _dragOverHand;
+        int k = 0;
+        for (int i = 0; i < n; i++)
+        {
+            int uid = player.Hand[i].Uid;
+            if (uid == _dragUid) continue;
+            if (_handViews.TryGetValue(uid, out var view))
+            {
+                Vector2 target;
+                if (over)
+                {
+                    int finalIndex = k < _dragInsert ? k : k + 1;
+                    target = HandSlotPos(finalIndex, n);
+                }
+                else
+                {
+                    target = HandSlotPos(k, remaining);
+                }
+                view.Visible = true;
+                TweenHandView(uid, view, target);
+            }
+            k++;
+        }
+    }
+
+    private void UpdateSlotHover()
+    {
         var hovered = SlotAt(_mousePos);
+        if (ReferenceEquals(hovered, _hoverSlot)) return;
+        _hoverSlot = hovered;
         foreach (var slot in _slotViews)
-            if (slot != null) slot.DropHighlight = hovered == slot;
+            if (slot != null) slot.DropHighlight = ReferenceEquals(slot, hovered);
     }
 
     private SlotView? SlotAt(Vector2 point)
@@ -626,34 +1257,179 @@ public partial class GameRoot : Control
         return null;
     }
 
-    private void FinishDrag()
+    private async void FinishDrag()
     {
-        var slot = SlotAt(_mousePos);
-        if (slot != null && _state != null && _dragHandIndex >= 0)
+        if (!_dragging || _state == null) return;
+        _dragging = false;
+        var state = _state;
+        var player = _engine.Player(state);
+        var ghost = _dragGhost;
+        int uid = _dragUid;
+        int handIndex = _dragHandIndex;
+        _dragGhost = null;
+        _dragSource = null;
+        _dragUid = -1;
+        _dragHandIndex = -1;
+        _hoverSlot = null;
+        foreach (var s in _slotViews)
+            if (s != null) s.DropHighlight = false;
+        HideTooltip();
+
+        if (player == null || ghost == null || handIndex < 0 || handIndex >= player.Hand.Count || player.Hand[handIndex].Uid != uid)
         {
-            _engine.PlaceCardFromHand(_state, _dragHandIndex, slot.SlotIndex);
+            if (ghost != null && GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+            Refresh();
+            return;
         }
-        EndDrag();
-        Refresh();
+
+        LockInput(true);
+        try
+        {
+            var slot = SlotAt(_mousePos);
+            if (slot != null)
+            {
+                await AnimatePlaceOrSwapAsync(state, player, ghost, uid, handIndex, slot);
+            }
+            else
+            {
+                int insert = ComputeDragInsert(handIndex, player.Hand.Count);
+                var card = player.Hand[handIndex];
+                player.Hand.RemoveAt(handIndex);
+                insert = Mathf.Clamp(insert, 0, player.Hand.Count);
+                player.Hand.Insert(insert, card);
+
+                Vector2 target = HandSlotPos(insert, player.Hand.Count);
+                LayoutHandViews(state, skipUid: uid, animate: true);
+                var tween = ghost.CreateTween();
+                tween.SetParallel(true);
+                tween.TweenProperty(ghost, "position", target, Anim.CardSettle).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                tween.TweenProperty(ghost, "rotation", 0f, Anim.CardSettle);
+                tween.TweenProperty(ghost, "scale", Vector2.One, Anim.CardSettle);
+                await ToSignal(tween, Tween.SignalName.Finished);
+                if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+            }
+        }
+        catch (System.Exception ex)
+        {
+            GD.PushError("Card animation failed: " + ex);
+            if (ghost != null && GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+        }
+        finally
+        {
+            LockInput(false);
+            Refresh();
+        }
     }
 
-    private void EndDrag()
+    private async Task AnimatePlaceOrSwapAsync(GameState state, ActorState player, CardView ghost, int uid, int handIndex, SlotView slot)
     {
-        if (_dragGhost != null)
+        var oldCard = player.Slots[slot.SlotIndex].Card;
+        Rect2 slotRect = slot.CardRect();
+        if (slot.Card != null) slot.Card.Visible = false;
+        if (!_engine.PlaceCardFromHand(state, handIndex, slot.SlotIndex))
         {
-            _overlayLayer.RemoveChild(_dragGhost);
-            _dragGhost.QueueFree();
-            _dragGhost = null;
+            if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+            return;
         }
-        if (_dragSource != null)
+
+        // Old slot card flies to its new place in the hand.
+        CardView? oldGhost = null;
+        if (oldCard != null)
         {
-            _dragSource.Modulate = Colors.White;
-            _dragSource = null;
+            int newIndex = player.Hand.FindIndex(c => c.Uid == oldCard.Uid);
+            if (newIndex >= 0)
+            {
+                Vector2 oldTarget = HandSlotPos(newIndex, player.Hand.Count);
+                oldGhost = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 60 };
+                _fxLayer.AddChild(oldGhost);
+                oldGhost.Setup(_data.Card(oldCard), _cardText, compact: false);
+                oldGhost.Size = CardView.FullSize;
+                oldGhost.PivotOffset = CardView.FullSize * 0.5f;
+                float startScale = 0.56f;
+                Vector2 slotCenter = slotRect.Position + slotRect.Size * 0.5f;
+                oldGhost.Position = slotCenter - CardView.FullSize * startScale * 0.5f;
+                oldGhost.Scale = Vector2.One * startScale;
+                oldGhost.Rotation = -0.08f;
+                var tw = oldGhost.CreateTween();
+                tw.SetParallel(true);
+                tw.TweenProperty(oldGhost, "position", oldTarget, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                tw.TweenProperty(oldGhost, "scale", Vector2.One, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                tw.TweenProperty(oldGhost, "rotation", 0f, Anim.CardSwap);
+            }
         }
-        foreach (var slot in _slotViews)
-            if (slot != null) slot.DropHighlight = false;
-        _dragging = false;
-        _dragHandIndex = -1;
+
+        // Other hand cards move to their new places while the cards fly.
+        LayoutHandViews(state, skipUid: uid, animate: true);
+
+        // Hand card flies into the slot.
+        float endScale = 0.56f;
+        Vector2 endPos = slotRect.Position + slotRect.Size * 0.5f - CardView.FullSize * endScale * 0.5f;
+        var tween = ghost.CreateTween();
+        tween.SetParallel(true);
+        tween.TweenProperty(ghost, "position", endPos, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(ghost, "scale", Vector2.One * endScale, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(ghost, "rotation", 0f, Anim.CardSwap);
+        tween.TweenProperty(ghost, "modulate", new Color(1, 1, 1, 0.25f), Anim.CardSwap);
+
+        await WaitSeconds(Anim.CardSwap + 0.02);
+        if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+        if (oldGhost != null && GodotObject.IsInstanceValid(oldGhost)) oldGhost.QueueFree();
+    }
+
+    private void LayoutHandViews(GameState state, int skipUid, bool animate)
+    {
+        var player = _engine.Player(state);
+        if (player == null) return;
+        int n = player.Hand.Count;
+        for (int i = 0; i < n; i++)
+        {
+            int uid = player.Hand[i].Uid;
+            if (uid == skipUid) continue;
+            if (!_handViews.TryGetValue(uid, out var view)) continue;
+            view.Visible = true;
+            Vector2 target = HandSlotPos(i, n);
+            if (animate)
+                TweenHandView(uid, view, target);
+            else
+            {
+                KillHandTween(uid);
+                view.Position = target;
+            }
+        }
+    }
+
+    public override void _Process(double delta)
+    {
+        if (!_dragging || _dragGhost == null) return;
+        float dt = Mathf.Max((float)delta, 0.001f);
+        Vector2 mouseDelta = _mousePos - _lastDragMouse;
+        _lastDragMouse = _mousePos;
+        _dragVelocityX = Mathf.Lerp(_dragVelocityX, mouseDelta.X / dt, 1f - Mathf.Exp(-16f * dt));
+
+        // Card follows the mouse, floating slightly above it.
+        Vector2 desired = _mousePos - new Vector2((float)Anim.DragHoldOffsetX, (float)Anim.DragHoldOffsetY);
+        _dragGhost.Position = _dragGhost.Position.Lerp(desired, 1f - Mathf.Exp(-(float)Anim.DragFollow * dt));
+
+        // Slight tilt from horizontal speed.
+        float tiltTarget = Mathf.Clamp(-_dragVelocityX * (float)Anim.DragTiltGain, -(float)Anim.DragMaxTilt, (float)Anim.DragMaxTilt);
+        _dragTilt = Mathf.Lerp(_dragTilt, tiltTarget, 1f - Mathf.Exp(-12f * dt));
+        _dragGhost.Rotation = _dragTilt;
+
+        bool over = IsOverHand(_mousePos);
+        int handCount = 1;
+        if (_state != null)
+        {
+            var player = _engine.Player(_state);
+            if (player != null) handCount = player.Hand.Count;
+        }
+        int insert = ComputeDragInsert(_dragHandIndex, handCount);
+        if (over != _dragOverHand || insert != _dragInsert)
+        {
+            _dragOverHand = over;
+            _dragInsert = insert;
+            ApplyDragPreview();
+        }
+        UpdateSlotHover();
     }
 
     public override void _Input(InputEvent @event)
@@ -661,7 +1437,6 @@ public partial class GameRoot : Control
         if (@event is InputEventMouseMotion motion)
         {
             _mousePos = motion.Position;
-            if (_dragging) UpdateDragVisual();
             return;
         }
         if (@event is InputEventMouseButton mb)
@@ -675,6 +1450,37 @@ public partial class GameRoot : Control
         }
     }
 
+    // ------------------------------------------------------------------ hand tween helpers
+
+    private void TweenHandView(int uid, CardView view, Vector2 target)
+    {
+        if (!GodotObject.IsInstanceValid(view)) return;
+        if (view.Position.DistanceTo(target) < 0.5f) return;
+        KillHandTween(uid);
+        var tween = view.CreateTween();
+        tween.TweenProperty(view, "position", target, Anim.HandShift).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        _handTweens[uid] = tween;
+        tween.Finished += () =>
+        {
+            if (_handTweens.TryGetValue(uid, out var current) && ReferenceEquals(current, tween))
+                _handTweens.Remove(uid);
+        };
+    }
+
+    private void KillHandTween(int uid)
+    {
+        if (_handTweens.TryGetValue(uid, out var tween))
+        {
+            if (GodotObject.IsInstanceValid(tween)) tween.Kill();
+            _handTweens.Remove(uid);
+        }
+    }
+
+    private void KillAllHandTweens()
+    {
+        foreach (var uid in _handTweens.Keys.ToList()) KillHandTween(uid);
+    }
+
     // ------------------------------------------------------------------ overlays
 
     private void ShowRewardOverlay()
@@ -682,7 +1488,6 @@ public partial class GameRoot : Control
         if (_state == null) return;
         HideTooltipsOnly();
         _pileOverlay.Visible = false;
-        _previewOverlay.Visible = false;
         _resultOverlay.Visible = false;
         _startOverlay.Visible = false;
         ClearChildren(_rewardRow);
@@ -706,7 +1511,7 @@ public partial class GameRoot : Control
 
     private void OnRewardChosen(int index)
     {
-        if (_state == null) return;
+        if (_state == null || _inputLocked) return;
         if (_engine.ChooseReward(_state, index))
         {
             TrySave();
@@ -737,7 +1542,7 @@ public partial class GameRoot : Control
 
     private void OpenPile(bool draw)
     {
-        if (_state == null) return;
+        if (_state == null || _inputLocked) return;
         var player = _engine.Player(_state);
         if (player == null) return;
         HideTooltipsOnly();
@@ -753,7 +1558,6 @@ public partial class GameRoot : Control
             card.Hovered += ShowCardTooltip;
             card.Unhovered += _ => HideTooltip();
         }
-        _previewOverlay.Visible = false;
         _rewardOverlay.Visible = false;
         _resultOverlay.Visible = false;
         _startOverlay.Visible = false;
@@ -763,7 +1567,7 @@ public partial class GameRoot : Control
 
     private void ShowCardTooltip(CardView view)
     {
-        if (_dragging || view.Def == null) return;
+        if (_dragging || _inputLocked || view.Def == null) return;
         ShowTooltip(view.Def);
     }
 
@@ -822,18 +1626,12 @@ public partial class GameRoot : Control
     private void Refresh()
     {
         HideTooltip();
+        ClearLiftImmediate();
         if (_state == null) return;
         var player = _engine.Player(_state);
         if (player == null) return;
 
-        _hudLabel.Text = $"{_loc.T("ui.turn", _state.Turn.ToString())}     {_loc.T("ui.hp", player.Hp, player.MaxHp)}     {_loc.T("ui.xp", player.Xp)}";
-        _drawBtn.Text = _loc.T("ui.draw_pile", player.DrawPile.Count.ToString());
-        _discardBtn.Text = _loc.T("ui.discard_pile", player.Discard.Count.ToString());
-
-        bool playerPhase = _state.Phase == Phases.Player;
-        _endTurnBtn.Disabled = !playerPhase;
-        _previewBtn.Disabled = !playerPhase;
-
+        SyncBoard(_state, animate: false);
         _statusLabel.Text = _state.Phase switch
         {
             Phases.Player => _loc.T("ui.drag_hint"),
@@ -841,8 +1639,19 @@ public partial class GameRoot : Control
             Phases.Lost => _loc.T("ui.status_phase_lost"),
             _ => ""
         };
+    }
 
-        // Slots.
+    /// <summary>Draws a state (real or animation snapshot) into the HUD, slots, hand and room.</summary>
+    private void SyncBoard(GameState state, bool animate)
+    {
+        var player = _engine.Player(state);
+        if (player == null) return;
+
+        _hudLabel.Text = $"{_loc.T("ui.turn", state.Turn.ToString())}     {_loc.T("ui.hp", player.Hp, player.MaxHp)}     {_loc.T("ui.xp", player.Xp)}";
+        _drawBtn.Text = _loc.T("ui.draw_pile", player.DrawPile.Count.ToString());
+        _discardBtn.Text = _loc.T("ui.discard_pile", player.Discard.Count.ToString());
+        UpdateButtons(state);
+
         for (int i = 0; i < 4 && i < player.Slots.Count; i++)
         {
             var slot = player.Slots[i];
@@ -850,26 +1659,77 @@ public partial class GameRoot : Control
             _slotViews[i].SetData(def, slot.Enhancement, slot.Charges, ShowCardTooltip, _ => HideTooltip());
         }
 
-        // Hand at lower right; cards overlap when there are many.
-        ClearChildren(_handArea);
-        int n = player.Hand.Count;
-        const float handLeft = 326f;
-        const float handRight = 1092f;
-        float cardWidth = CardView.FullSize.X;
-        float spacing = n > 1 ? Mathf.Min(110f, (handRight - handLeft - cardWidth) / (n - 1)) : 0f;
-        for (int i = 0; i < n; i++)
+        SyncHand(state, animate);
+        _room.Sync(state, _data, _loc, animate);
+    }
+
+    private void SyncHand(GameState state, bool animate)
+    {
+        var player = _engine.Player(state);
+        if (player == null) return;
+        var hand = player.Hand;
+        var alive = new HashSet<int>(hand.Select(c => c.Uid));
+
+        foreach (var uid in _handViews.Keys.ToList())
         {
-            var card = new CardView();
-            _handArea.AddChild(card);
-            card.Setup(_data.Card(player.Hand[i]), _cardText, compact: false);
-            card.Position = new Vector2(handLeft + i * spacing, 536);
-            card.Size = CardView.FullSize;
-            card.Hovered += ShowCardTooltip;
-            card.Unhovered += _ => HideTooltip();
-            int index = i;
-            card.GuiInput += ev => OnHandCardInput(card, index, ev);
+            if (alive.Contains(uid)) continue;
+            var view = _handViews[uid];
+            _handViews.Remove(uid);
+            KillHandTween(uid);
+            if (!GodotObject.IsInstanceValid(view)) continue;
+            if (animate)
+            {
+                var tween = view.CreateTween();
+                tween.SetParallel(true);
+                tween.TweenProperty(view, "position", view.Position + new Vector2(0, 80), Anim.HandDiscard).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.In);
+                tween.TweenProperty(view, "modulate", new Color(1, 1, 1, 0f), Anim.HandDiscard);
+                tween.Finished += () =>
+                {
+                    if (GodotObject.IsInstanceValid(view)) view.QueueFree();
+                };
+            }
+            else
+            {
+                view.QueueFree();
+            }
         }
 
-        _room.Sync(_state, _data, _loc);
+        int n = hand.Count;
+        for (int i = 0; i < n; i++)
+        {
+            var inst = hand[i];
+            if (!_handViews.TryGetValue(inst.Uid, out var view))
+            {
+                view = new CardView();
+                _handArea.AddChild(view);
+                view.Setup(_data.Card(inst), _cardText, compact: false);
+                view.Size = CardView.FullSize;
+                view.PivotOffset = CardView.FullSize * 0.5f;
+                int uid = inst.Uid;
+                view.Hovered += ShowCardTooltip;
+                view.Unhovered += _ => HideTooltip();
+                view.GuiInput += ev => OnHandCardInput(view, uid, ev);
+                _handViews[uid] = view;
+            }
+            if (_dragging && inst.Uid == _dragUid)
+            {
+                view.Visible = false;
+                continue;
+            }
+            view.Visible = true;
+            view.Modulate = Colors.White;
+            view.Rotation = 0f;
+            view.Scale = Vector2.One;
+            Vector2 target = HandSlotPos(i, n);
+            if (animate && view.Position.DistanceTo(target) > 0.5f)
+            {
+                TweenHandView(inst.Uid, view, target);
+            }
+            else
+            {
+                KillHandTween(inst.Uid);
+                view.Position = target;
+            }
+        }
     }
 }

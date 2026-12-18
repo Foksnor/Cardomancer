@@ -16,6 +16,16 @@ public sealed class GameEngine
         Loc = loc;
     }
 
+    /// <summary>Optional listener for the UI to record frames for animation. Rules do not depend on it.</summary>
+    public Action<GameEvent, GameState>? EventObserver { get; set; }
+
+    private void Emit(GameState s, List<GameEvent>? events, GameEvent ev)
+    {
+        if (events == null) return;
+        events.Add(ev);
+        EventObserver?.Invoke(ev, s);
+    }
+
     private readonly record struct Target(ActorState? Actor, CorpseState? Corpse);
 
     // ---------------------------------------------------------------- setup
@@ -93,7 +103,7 @@ public sealed class GameEngine
     {
         s.Turn++;
         s.Phase = Phases.Player;
-        events?.Add(new GameEvent("event.turn_start", s.Turn.ToString()));
+        Emit(s, events, new GameEvent("event.turn_start", s.Turn.ToString()));
         foreach (var actor in s.Actors)
         {
             if (!actor.Alive) continue;
@@ -114,14 +124,14 @@ public sealed class GameEngine
                 actor.DrawPile.AddRange(actor.Discard);
                 actor.Discard.Clear();
                 Rng.Shuffle(s, actor.DrawPile);
-                events?.Add(new GameEvent("event.reshuffle", Name(actor)));
+                Emit(s, events, new GameEvent("event.reshuffle", Name(actor)));
             }
             var card = actor.DrawPile[^1];
             actor.DrawPile.RemoveAt(actor.DrawPile.Count - 1);
             actor.Hand.Add(card);
             drawn++;
         }
-        if (drawn > 0) events?.Add(new GameEvent("event.draw", Name(actor), drawn.ToString()));
+        if (drawn > 0) Emit(s, events, new GameEvent("event.draw", Name(actor), drawn.ToString()));
     }
 
     /// <summary>
@@ -172,7 +182,7 @@ public sealed class GameEngine
         if (!player.Alive)
         {
             s.Phase = Phases.Lost;
-            events.Add(new GameEvent("event.lost"));
+            Emit(s, events, new GameEvent("event.lost"));
             return;
         }
         if (!AnyLivingEnemies(s))
@@ -181,7 +191,7 @@ public sealed class GameEngine
             return;
         }
 
-        events.Add(new GameEvent("event.enemy_phase"));
+        Emit(s, events, new GameEvent("event.enemy_phase"));
         foreach (var enemy in s.Actors.Where(a => a.Kind == ActorKinds.Enemy && a.Alive).ToList())
         {
             if (!enemy.Alive || !player.Alive) continue;
@@ -191,7 +201,7 @@ public sealed class GameEngine
         if (!player.Alive)
         {
             s.Phase = Phases.Lost;
-            events.Add(new GameEvent("event.lost"));
+            Emit(s, events, new GameEvent("event.lost"));
             return;
         }
         if (!AnyLivingEnemies(s))
@@ -238,7 +248,7 @@ public sealed class GameEngine
     {
         s.Phase = Phases.Won;
         s.RewardChoices = PickRewardChoices(s);
-        events.Add(new GameEvent("event.win"));
+        Emit(s, events, new GameEvent("event.win"));
     }
 
     private List<string> PickRewardChoices(GameState s)
@@ -274,7 +284,7 @@ public sealed class GameEngine
         {
             extraPlays = slot.Charges;
             slot.Charges = 0;
-            events.Add(new GameEvent("event.retrigger", Name(actor), Loc.T(def.NameKey), extraPlays.ToString()));
+            Emit(s, events, new GameEvent("event.retrigger", Name(actor), Loc.T(def.NameKey), extraPlays.ToString(), (slotIndex + 1).ToString()));
         }
 
         int plays = 1 + extraPlays;
@@ -288,7 +298,7 @@ public sealed class GameEngine
 
     private void ResolvePlay(GameState s, ActorState actor, SlotState slot, int slotIndex, CardDef def, List<GameEvent> events)
     {
-        events.Add(new GameEvent("event.play_card", Name(actor), Loc.T(def.NameKey)));
+        Emit(s, events, new GameEvent("event.play_card", Name(actor), Loc.T(def.NameKey), (slotIndex + 1).ToString()));
 
         // Fire: bonus damage on each damage step of this play.
         int fireBonus = 0;
@@ -297,7 +307,7 @@ public sealed class GameEngine
         {
             slot.Charges--;
             fireBonus = Data.Balance.Enhancements.FireBonusDamage;
-            events.Add(new GameEvent("event.fire_bonus", Name(actor), Loc.T(def.NameKey), fireBonus.ToString()));
+            Emit(s, events, new GameEvent("event.fire_bonus", Name(actor), Loc.T(def.NameKey), fireBonus.ToString(), (slotIndex + 1).ToString()));
         }
 
         // Shock: extra damage to the card's target before its steps resolve.
@@ -309,7 +319,7 @@ public sealed class GameEngine
             if (primary.Actor != null)
             {
                 slot.Charges--;
-                events.Add(new GameEvent("event.shock", Name(actor), TargetName(primary), Data.Balance.Enhancements.ShockDamage.ToString()));
+                Emit(s, events, new GameEvent("event.shock", Name(actor), TargetName(primary), Data.Balance.Enhancements.ShockDamage.ToString(), (slotIndex + 1).ToString()));
                 DealDamage(s, actor, primary, Data.Balance.Enhancements.ShockDamage, events);
             }
         }
@@ -342,7 +352,7 @@ public sealed class GameEngine
                 if (!actor.Alive) return;
                 int before = actor.Hp;
                 actor.Hp = Math.Min(actor.MaxHp, actor.Hp + step.Amount);
-                events.Add(new GameEvent("event.heal", Name(actor), (actor.Hp - before).ToString()));
+                Emit(s, events, new GameEvent("event.heal", Name(actor), (actor.Hp - before).ToString()));
                 return;
             }
             case StepType.Move:
@@ -359,7 +369,7 @@ public sealed class GameEngine
             {
                 if (!actor.Alive) return;
                 actor.PendingDraw += step.Amount;
-                events.Add(new GameEvent("event.pending_draw", Name(actor), step.Amount.ToString()));
+                Emit(s, events, new GameEvent("event.pending_draw", Name(actor), step.Amount.ToString()));
                 return;
             }
             case StepType.Discard:
@@ -372,7 +382,7 @@ public sealed class GameEngine
                     var card = actor.Hand[idx];
                     actor.Hand.RemoveAt(idx);
                     actor.Discard.Add(card);
-                    events.Add(new GameEvent("event.discard_card", Name(actor), Loc.T(Data.Card(card).NameKey)));
+                    Emit(s, events, new GameEvent("event.discard_card", Name(actor), Loc.T(Data.Card(card).NameKey)));
                 }
                 return;
             }
@@ -382,7 +392,7 @@ public sealed class GameEngine
                 var type = step.Enhancement.Value;
                 int add = step.Amount <= 0 ? 1 : step.Amount;
                 ApplyEnhancement(slot, type, add);
-                events.Add(new GameEvent("event.enhance", Name(actor), (slotIndex + 1).ToString(),
+                Emit(s, events, new GameEvent("event.enhance", Name(actor), (slotIndex + 1).ToString(),
                     Loc.T("enhancement." + type.ToString().ToLowerInvariant()), slot.Charges.ToString()));
                 return;
             }
@@ -393,7 +403,7 @@ public sealed class GameEngine
                 if (corpse == null) return; // No valid target: skip.
                 s.Corpses.Remove(corpse);
                 actor.Xp += step.Amount;
-                events.Add(new GameEvent("event.corpse_xp", Name(actor), step.Amount.ToString()));
+                Emit(s, events, new GameEvent("event.corpse_xp", Name(actor), step.Amount.ToString()));
                 return;
             }
         }
@@ -422,7 +432,7 @@ public sealed class GameEngine
     private void EnemyActivate(GameState s, ActorState enemy, List<GameEvent> events)
     {
         if (!enemy.Alive) return;
-        events.Add(new GameEvent("event.act", Name(enemy)));
+        Emit(s, events, new GameEvent("event.act", Name(enemy)));
 
         // Fill empty slots from hand, left to right.
         for (int i = 0; i < enemy.Slots.Count; i++)
@@ -432,7 +442,7 @@ public sealed class GameEngine
             var card = enemy.Hand[0];
             enemy.Hand.RemoveAt(0);
             enemy.Slots[i].Card = card;
-            events.Add(new GameEvent("event.place", Name(enemy), Loc.T(Data.Card(card).NameKey), (i + 1).ToString()));
+            Emit(s, events, new GameEvent("event.place", Name(enemy), Loc.T(Data.Card(card).NameKey), (i + 1).ToString()));
         }
 
         // Base rule: nearest opposing target, move up to 2 cells toward it,
@@ -538,7 +548,7 @@ public sealed class GameEngine
             var victim = target.Actor;
             if (!victim.Alive) return;
             victim.Hp = Math.Max(0, victim.Hp - amount);
-            events.Add(new GameEvent("event.damage", Name(source), amount.ToString(), Name(victim)));
+            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Name(victim)));
             if (victim.Hp == 0)
             {
                 if (victim.Kind == ActorKinds.Enemy)
@@ -548,7 +558,7 @@ public sealed class GameEngine
                 else
                 {
                     victim.Alive = false;
-                    events.Add(new GameEvent("event.player_down", Name(victim)));
+                    Emit(s, events, new GameEvent("event.player_down", Name(victim)));
                 }
             }
             return;
@@ -559,11 +569,11 @@ public sealed class GameEngine
             var corpse = target.Corpse;
             if (corpse.Hp <= 0) return;
             corpse.Hp = Math.Max(0, corpse.Hp - amount);
-            events.Add(new GameEvent("event.damage", Name(source), amount.ToString(), Loc.T(corpse.NameKey)));
+            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Loc.T(corpse.NameKey)));
             if (corpse.Hp == 0)
             {
                 s.Corpses.Remove(corpse);
-                events.Add(new GameEvent("event.corpse_destroyed"));
+                Emit(s, events, new GameEvent("event.corpse_destroyed"));
             }
         }
     }
@@ -593,7 +603,7 @@ public sealed class GameEngine
             Hp = 1,
             MaxHp = 1
         });
-        events.Add(new GameEvent("event.death", Name(enemy)));
+        Emit(s, events, new GameEvent("event.death", Name(enemy)));
     }
 
     private void DiscardHand(GameState s, ActorState actor, List<GameEvent> events)
@@ -602,7 +612,7 @@ public sealed class GameEngine
         int count = actor.Hand.Count;
         actor.Discard.AddRange(actor.Hand);
         actor.Hand.Clear();
-        events.Add(new GameEvent("event.discard_hand", Name(actor), count.ToString()));
+        Emit(s, events, new GameEvent("event.discard_hand", Name(actor), count.ToString()));
     }
 
     private void MoveAlongPath(GameState s, ActorState mover, ActorState target, int maxSteps, int stopRange, List<GameEvent> events)
@@ -617,7 +627,7 @@ public sealed class GameEngine
             mover.X = cell.x;
             mover.Y = cell.y;
             moved++;
-            events.Add(new GameEvent("event.move", Name(mover), cell.x.ToString(), cell.y.ToString()));
+            Emit(s, events, new GameEvent("event.move", Name(mover), cell.x.ToString(), cell.y.ToString()));
             if (stopRange >= 0 && Distance(mover.X, mover.Y, target.X, target.Y) <= stopRange) break;
         }
     }
