@@ -18,6 +18,7 @@ Cardomancer is a single-player, turn-based card game made in Godot 4.8 .NET C#. 
 - Slots hold one card and resolve left to right each turn. Sigils add charges to their own slot: Fire, Shock and Retrigger. Charges are spent when the effect triggers.
 - Tooltips show the card steps, the target rule and special words, with number badges and correct singular and plural text. Hovering a sigil shows a separate small tooltip about slots next to the main tooltip.
 - Animations: 0.5s slides, attack lunge and hit flash, cards fly between piles, drag and drop like Balatro, Preview Turn replays the turn and reverts it.
+- XP is tracked and Grave Knowledge gives XP for a corpse. There is no XP bar, no level up and no card reward yet.
 
 ## The direction
 
@@ -44,8 +45,7 @@ The rooms in the current build are temporary. The real game is one long, continu
 
 - Treasure chests sit at random spots in the world, placed when a run starts (or when a segment is entered).
 - They often sit off the direct forward line, so the player uses left and right moves to reach them.
-- Walking onto a chest opens it.
-- Open question for Laurens: what does a chest give?
+- Walking onto a chest opens it and gives a card reward: choose 1 of 3 cards, the same choice as a level up.
 
 ### 4. Arrows and dodging
 
@@ -66,6 +66,15 @@ The rooms in the current build are temporary. The real game is one long, continu
 - A sigil adds charges to its own slot. Charges are spent when the effect triggers.
 - A sigil card shows a separate small tooltip next to its main tooltip that explains how a sigil or slot works.
 
+### 7. XP, level up and card rewards
+
+- Defeating an enemy gives XP. The Grave Knowledge card also gives XP for destroying a corpse.
+- A big XP bar sits at the top of the screen for the whole run.
+- When you gain XP, the new part of the bar shows at once in white. A purple bar then fills up slowly from the old value until it reaches the white part.
+- When the whole bar is full, you get a card reward: choose 1 of 3 cards. Then you level up and the XP bar resets.
+- Chests give the same card reward (choose 1 of 3 cards).
+- XP needed per level and the reward card pool live in `data/`.
+
 ## Ground rules for agents
 
 - Game rules live in `core/src/GameEngine.cs`, card data in `data/cards.json`, balance and board setup in `data/balance.json`, text in `translations/en.json`, visuals in `src/`, and headless tests in `tests/Program.cs`.
@@ -77,7 +86,7 @@ The rooms in the current build are temporary. The real game is one long, continu
 
 ## Task list
 
-Each task is a GitHub issue with its own scope, so different agents can work on different tasks. Issue A comes first. D can start before A is done. B, C and E start after A. F starts after A and B.
+Each task is a GitHub issue with its own scope, so different agents can work on different tasks. Issue A comes first. D and G can start right away. B and E start after A. C starts after A and G. F starts after A and B.
 
 ### A. One continuous board with a camera that follows the player
 
@@ -104,14 +113,14 @@ Turn the long board into named segments along the walk.
 
 ### C. Treasure chests
 
-**Depends on:** A.
+**Depends on:** A and G.
 
 Add treasure chests at random spots on the level.
 
 - A chest sits on a free cell, off the direct forward line where the board allows it, and can be reached with Move Forward, Move Left and Move Right.
 - Chests are placed at random per run (seeded for tests).
 - Walking onto a chest opens it. Before it is opened it blocks movement like another actor. After it is opened the cell is free.
-- Opening a chest gives its reward. Open question for Laurens: what does a chest give? Use a simple placeholder (for example a reward choice from the reward pool) and keep it in one place in the data so it is easy to change.
+- Opening a chest gives a card reward: choose 1 of 3 cards, from the same reward pool as a level up (task G).
 - The chest shows on the board and is animated when opened.
 
 ### D. Archer enemy with straight-line arrows
@@ -137,7 +146,7 @@ Make turns run while the player walks, not only in a fight.
 - Enemies act only when they can: in range for a melee move or attack, or with a line of sight for an arrow.
 - Slots, charges and the deck stay with the player for the whole walk. Sigils can be played during the walk to prepare for the next fight.
 - There is no "room won" state after a fight. Defeating the enemies near the bonfire just lets the player walk on. The run is won at the church boss and lost at 0 HP.
-- Open question for Laurens: how are reward cards given now that there are no separate rooms?
+- Card rewards come from XP level ups and chests, not from clearing a single fight (task G).
 - Add headless tests for a turn with no enemies in reach and for charges that carry over between fights.
 
 ### F. The church and the boss fight
@@ -149,3 +158,16 @@ Make turns run while the player walks, not only in a fight.
 - Winning the run happens only when the boss is defeated. Losing happens at 0 HP.
 - The victory, defeat and status text match the new goal.
 - Add a headless test for the boss fight flow.
+
+### G. XP bar, level up and card rewards
+
+**Depends on:** nothing. C uses the card reward choice from this task.
+
+Add the XP bar and the level up card reward.
+
+- Defeating an enemy gives XP. Grave Knowledge gives XP for a corpse, as it does now. XP values live in `data/`.
+- A big XP bar is shown at the top of the screen for the whole run.
+- When the player gains XP, the bar shows the new total at once in white. A purple part fills slowly from the old total until it reaches the white part.
+- When the bar is full, the player gets a card reward: choose 1 of 3 cards from the reward pool. Then the player levels up and the bar resets to empty.
+- The reward choice lives in one place in the data, so chests can use the same choice.
+- Add headless tests for gaining XP, level up, the reward choice and the bar reset.
