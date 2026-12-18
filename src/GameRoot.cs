@@ -358,6 +358,7 @@ public partial class GameRoot : Control
         };
         _tooltipExtra.AddThemeStyleboxOverride("panel", extraMargins);
         _tooltipExtraBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        _tooltipExtraBox.AddThemeConstantOverride("separation", 0);
         _tooltipExtra.AddChild(_tooltipExtraBox);
         AddChild(_tooltipExtra);
     }
@@ -2480,18 +2481,15 @@ public partial class GameRoot : Control
             banner.Configure(step, def.TargetRule, _cardText.StepText(step), _tooltipBodyFont, _tooltipBoldFont);
         }
 
-        // Secondary grey text: target rule and glossary lines.
-        var secondary = new List<string>();
+        // Secondary grey text: target rule only. Reminder text lives in the side panel.
         string targetLine = _cardText.TargetLine(def);
-        if (!string.IsNullOrEmpty(targetLine)) secondary.Add(targetLine);
-        secondary.AddRange(_cardText.GlossaryLines(def));
-        if (secondary.Count > 0)
+        if (!string.IsNullOrEmpty(targetLine))
         {
             if (def.Steps.Count > 0)
                 _tooltipBox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 2), MouseFilter = MouseFilterEnum.Ignore });
             var secondaryText = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
             _tooltipBox.AddChild(secondaryText);
-            secondaryText.Configure(string.Join("\n", secondary), TooltipStyle.ContentWidth, TooltipStyle.SecondaryFontSize,
+            secondaryText.Configure(targetLine, TooltipStyle.ContentWidth, TooltipStyle.SecondaryFontSize,
                 TooltipStyle.SecondaryTextColor, boldKeywords: false, _tooltipBodyFont, _tooltipBoldFont);
         }
 
@@ -2500,14 +2498,26 @@ public partial class GameRoot : Control
         Vector2 size = _tooltip.GetCombinedMinimumSize();
         _tooltip.Size = size;
 
-        if (CardText.IsSigil(def))
+        // Side panel: one reminder entry per glossary item, with dividers between entries.
+        var reminders = _cardText.ReminderLines(def);
+        if (reminders.Count > 0)
         {
             ClearChildren(_tooltipExtraBox);
             _tooltipExtra.Configure(TooltipStyle.OutlineColor(rarity), "", TooltipStyle.FooterColor(rarity), _tooltipBoldFont);
-            var extraText = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
-            _tooltipExtraBox.AddChild(extraText);
-            extraText.Configure(_loc.T("ui.tooltip_sigil_slot"), TooltipStyle.ExtraContentWidth, TooltipStyle.BannerFontSize,
-                TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+            for (int i = 0; i < reminders.Count; i++)
+            {
+                if (i > 0)
+                {
+                    _tooltipExtraBox.AddChild(new TooltipDivider
+                    {
+                        CustomMinimumSize = new Vector2(TooltipStyle.ExtraContentWidth, TooltipStyle.ReminderDividerHeight)
+                    });
+                }
+                var entry = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
+                _tooltipExtraBox.AddChild(entry);
+                entry.Configure(reminders[i], TooltipStyle.ExtraContentWidth, TooltipStyle.BannerFontSize,
+                    TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+            }
             _tooltipExtra.Visible = true;
             _tooltipExtra.ResetSize();
             Vector2 extraSize = _tooltipExtra.GetCombinedMinimumSize();
@@ -2525,8 +2535,8 @@ public partial class GameRoot : Control
     }
 
     /// <summary>
-    /// Places the main tooltip and the extra sigil tooltip next to each other on one side of the card.
-    /// Picks the right side first, then the left. If neither side fits both, stacks the extra tooltip with the main one.
+    /// Places the main tooltip and the reminder side panel next to each other on one side of the card.
+    /// Picks the right side first, then the left. If neither side fits both, stacks the side panel with the main one.
     /// </summary>
     private Vector2 PlaceTooltipPair(Rect2 anchor, Vector2 size, Vector2 extraSize, out Vector2 extraPos)
     {

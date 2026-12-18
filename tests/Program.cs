@@ -25,6 +25,7 @@ internal static class Program
         Run("starting slots and draw pile split", StartingSlots);
         Run("directional movement cards", DirectionalMovement);
         Run("movement and sigil tooltip text", MovementAndSigilText);
+        Run("reminder entries and keywords", ReminderEntries);
         Run("draw rules and reshuffle", DrawRules);
         Run("draw effects wait for next turn", DrawEffectWaits);
         Run("slot placement and swap", SlotPlacement);
@@ -430,6 +431,86 @@ internal static class Program
             Assert(text.GlossaryLines(def).Count > 0, $"{id} keeps its enhancement glossary line");
         }
         Assert(!CardText.IsSigil(_baseData.Card("firebrand")), "firebrand is not a sigil");
+    }
+
+    private static void ReminderEntries()
+    {
+        var text = new CardText(_baseData, _loc);
+
+        // XP never shows as a reminder entry; its translation string stays.
+        Assert(!text.GlossaryTerms(_baseData.Card("grave_knowledge")).Contains("xp"), "xp is dropped from reminder terms");
+        Assert(!text.ReminderLines(_baseData.Card("grave_knowledge")).Any(l => l == _loc.T("glossary.xp") || l.StartsWith("XP:")), "no XP reminder entry");
+        Assert(_loc.Has("glossary.xp"), "glossary.xp stays in translations");
+
+        // Strike gets the Damage reminder.
+        var strike = text.ReminderLines(_baseData.Card("strike"));
+        Eq(strike.Count, 1, "strike reminder count");
+        Eq(strike[0], _loc.T("glossary.damage"), "strike reminder is Damage");
+
+        // Sigils: sigil text first, then the enhancement reminder, and no Slot entry.
+        foreach (var (id, term) in new[] { ("flame_sigil", "fire"), ("shock_sigil", "shock"), ("echo_sigil", "retrigger") })
+        {
+            var lines = text.ReminderLines(_baseData.Card(id));
+            Eq(lines.Count, 2, $"{id} reminder count");
+            Eq(lines[0], _loc.T("ui.tooltip_sigil_slot"), $"{id} starts with sigil text");
+            Eq(lines[1], _loc.T("glossary." + term), $"{id} enhancement reminder");
+            Assert(!lines.Any(l => l.StartsWith("Slot:")), $"{id} has no Slot reminder");
+        }
+
+        // Firebrand is not a sigil: Damage, Slot and Fire reminders, no sigil text.
+        var firebrandTerms = text.GlossaryTerms(_baseData.Card("firebrand"));
+        Assert(firebrandTerms.Contains("damage") && firebrandTerms.Contains("slot") && firebrandTerms.Contains("fire"), "firebrand reminders");
+        Assert(!text.ReminderLines(_baseData.Card("firebrand")).Any(l => l.StartsWith("Sigil:")), "firebrand has no sigil text");
+
+        // Cleave and corpse cards get those reminders.
+        var cleaveTerms = text.GlossaryTerms(_baseData.Card("cleave"));
+        Assert(cleaveTerms.Contains("cleave") && cleaveTerms.Contains("damage"), "cleave card reminders");
+        Assert(text.ReminderLines(_baseData.Card("wide_cleave")).Any(l => l.StartsWith("Cleave:")), "wide cleave reminder");
+        var corpseTerms = text.GlossaryTerms(_baseData.Card("corpse_shatter"));
+        Assert(corpseTerms.Contains("corpse") && corpseTerms.Contains("damage") && corpseTerms.Contains("draw"), "corpse shatter reminders");
+        Assert(text.ReminderLines(_baseData.Card("grave_knowledge")).Any(l => l.StartsWith("Corpse:")), "grave knowledge corpse reminder");
+
+        // Cards with no reminder text get no side panel.
+        foreach (var id in new[] { "move_forward", "move_left", "move_right" })
+            Eq(text.ReminderLines(_baseData.Card(id)).Count, 0, $"{id} has no reminder entries");
+
+        // TooltipStyle.Keywords contains every reminder keyword.
+        var reminderKeywords = new[] { "sigil", "damage", "heal", "move", "draw", "discard", "burn", "slot", "fire", "shock", "retrigger", "cleave", "corpse" };
+        var keywords = ReadTooltipKeywords();
+        foreach (var keyword in reminderKeywords)
+            Assert(keywords.Contains(keyword), $"TooltipStyle.Keywords is missing '{keyword}'");
+
+        // Every glossary entry (except hidden XP) starts with a keyword.
+        foreach (var (key, value) in _loc.Texts)
+        {
+            if (!key.StartsWith("glossary.") || key == "glossary.xp") continue;
+            string lead = value.Split(':')[0].Trim();
+            Assert(keywords.Contains(lead), $"TooltipStyle.Keywords is missing glossary lead '{lead}'");
+        }
+
+        // Every reminder line starts with a keyword at the start of the entry.
+        foreach (var card in _baseData.CardsFile.Cards)
+            foreach (var line in text.ReminderLines(card))
+            {
+                int colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                string lead = line[..colon].Trim();
+                Assert(keywords.Contains(lead), $"Reminder lead '{lead}' for {card.Id} is not in TooltipStyle.Keywords");
+            }
+    }
+
+    private static HashSet<string> ReadTooltipKeywords()
+    {
+        string src = File.ReadAllText(Path.Combine(_root, "src", "TooltipStyle.cs"));
+        int idx = src.IndexOf("Keywords =", StringComparison.Ordinal);
+        if (idx < 0) throw new Exception("TooltipStyle.Keywords not found");
+        int start = src.IndexOf('{', idx);
+        int end = start < 0 ? -1 : src.IndexOf("};", start, StringComparison.Ordinal);
+        if (start < 0 || end < 0) throw new Exception("TooltipStyle.Keywords block not found");
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(src[start..end], "\"([^\"]+)\""))
+            set.Add(m.Groups[1].Value);
+        return set;
     }
 
     private static void DrawRules()

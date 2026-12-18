@@ -15,7 +15,7 @@ public sealed class CardText
     public string Name(CardDef def) => Loc.T(def.NameKey);
     public string Rarity(CardDef def) => Loc.T("rarity." + def.Rarity.ToLowerInvariant());
 
-    /// <summary>Sigil cards add charges to their own slot. Only these cards get the extra slot tooltip.</summary>
+    /// <summary>Sigil cards add charges to their own slot. Their reminder panel starts with the sigil text.</summary>
     public static bool IsSigil(CardDef def) => def.Steps.Count == 1 && def.Steps[0].Type == StepType.EnhanceSlot;
 
     public string TargetLine(CardDef def)
@@ -87,13 +87,13 @@ public sealed class CardText
                 case StepType.Draw: Add("draw"); break;
                 case StepType.Discard: Add("discard"); break;
                 case StepType.EnhanceSlot:
-                    // Sigils get a separate slot tooltip instead of the Slot glossary line.
+                    // Sigils get the sigil reminder text instead of the Slot glossary line.
                     if (!IsSigil(def)) Add("slot");
                     Add(step.Enhancement?.ToString().ToLowerInvariant() ?? "fire");
                     break;
                 case StepType.CorpseXp:
+                    // XP is self-explanatory, so it gets no reminder entry.
                     Add("corpse");
-                    Add("xp");
                     break;
             }
         }
@@ -109,6 +109,15 @@ public sealed class CardText
         var lines = new List<string>();
         foreach (var term in GlossaryTerms(def))
             lines.Add(Loc.T("glossary." + term));
+        return lines;
+    }
+
+    /// <summary>Reminder entries for the side tooltip. Sigils start with the sigil/slot text, then the glossary lines.</summary>
+    public List<string> ReminderLines(CardDef def)
+    {
+        var lines = new List<string>();
+        if (IsSigil(def)) lines.Add(Loc.T("ui.tooltip_sigil_slot"));
+        lines.AddRange(GlossaryLines(def));
         return lines;
     }
 

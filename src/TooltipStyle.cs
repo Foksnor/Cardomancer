@@ -12,6 +12,9 @@ public static class TooltipStyle
     public const float PanelWidth = 384f;
     public const float ContentWidth = 340f;
     public const float ExtraContentWidth = 164f;
+    public const float ReminderDividerHeight = 9f;
+    public const float ReminderDividerThickness = 1f;
+    public static readonly Color ReminderDividerColor = new(0.64f, 0.68f, 0.73f, 0.35f);
     public const float PanelMarginX = 22f;
     public const float PanelMarginTop = 18f;
     public const float PanelMarginBottom = 34f;
@@ -148,7 +151,7 @@ public static class TooltipStyle
     public static readonly HashSet<string> Keywords = new(StringComparer.OrdinalIgnoreCase)
     {
         "fire", "shock", "retrigger", "discard", "burn", "draw", "move", "heal", "damage",
-        "card-slot", "slot", "corpse", "xp", "hp", "cleave", "charge", "charges", "target", "hand"
+        "card-slot", "slot", "corpse", "xp", "hp", "cleave", "charge", "charges", "target", "hand", "sigil"
     };
 
     public static Font CreateTitleFont()
@@ -168,6 +171,21 @@ public static class TooltipStyle
             BaseFont = baseFont,
             VariationEmbolden = 0.9f
         };
+    }
+}
+
+/// <summary>Thin muted horizontal line between two reminder entries in the side tooltip.</summary>
+public partial class TooltipDivider : Control
+{
+    public TooltipDivider()
+    {
+        MouseFilter = MouseFilterEnum.Ignore;
+    }
+
+    public override void _Draw()
+    {
+        float y = Mathf.Floor((Size.Y - TooltipStyle.ReminderDividerThickness) * 0.5f);
+        DrawRect(new Rect2(0f, y, Size.X, TooltipStyle.ReminderDividerThickness), TooltipStyle.ReminderDividerColor);
     }
 }
 
