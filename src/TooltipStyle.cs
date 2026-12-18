@@ -5,10 +5,13 @@ using Godot;
 
 namespace Cardomancer.Game;
 
-/// <summary>All colors, fonts, and sizes for the card tooltip. Change the tooltip look here.</summary>
+/// <summary>
+/// All colors, fonts, and sizes for the "Nachtrit" tooltip: a torn chapbook page pinned to the
+/// board, with inked effect strips, vermilion number stamps and a wax-sealed rarity ribbon.
+/// </summary>
 public static class TooltipStyle
 {
-    // Panel.
+    // Panel (torn page).
     public const float PanelWidth = 384f;
     public const float ContentWidth = 340f;
     public const float ExtraContentWidth = 200f;
@@ -17,80 +20,77 @@ public static class TooltipStyle
     public const float ReminderIconGlyphInset = 3f;
     public const float ReminderTextWidth = ExtraContentWidth - ReminderIconTileSize - ReminderIconGap;
     public const float ReminderDividerHeight = 9f;
-    public const float ReminderDividerThickness = 1f;
-    public static readonly Color ReminderDividerColor = new(0.64f, 0.68f, 0.73f, 0.35f);
+    public const float ReminderDividerThickness = 1.4f;
+    public static readonly Color ReminderDividerColor = Nachtrit.WithAlpha(Nachtrit.Ink, 0.45f);
     public const float PanelMarginX = 22f;
     public const float PanelMarginTop = 18f;
     public const float PanelMarginBottom = 34f;
-    public const float CornerChamfer = 14f;
-    public const float BorderWidth = 3f;
-    public const float GlowWidth = 8f;
-    public const float GlowAlpha = 0.24f;
-    public static readonly Color PanelBackground = new(0.027f, 0.039f, 0.059f, 0.97f);
-    public static readonly Color CommonOutline = new("#eef2f7");
-    public static readonly Color UncommonOutline = new("#49b87a");
-    public static readonly Color RareOutline = new("#3f8fd1");
+    public const float BorderWidth = 2.4f;
+    public static readonly Color PanelBackground = Nachtrit.ParchmentLight;
+    public static readonly Color PrimaryTextColor = Nachtrit.Ink;
+    public static readonly Color CommonOutline = Nachtrit.Ink;
+    public static readonly Color UncommonOutline = Nachtrit.SealRed;
+    public static readonly Color RareOutline = Nachtrit.SealRedDark;
 
     // Title.
-    public const int TitleFontSize = 23;
-    public static readonly string[] TitleFontNames = { "Georgia", "Times New Roman", "DejaVu Serif", "Liberation Serif", "serif" };
-    public static readonly Color TitleColor = new("#f5f7fa");
+    public const int TitleFontSize = 25;
+    public static readonly Color TitleColor = Nachtrit.Ink;
 
-    // Banner.
+    // Banner (inked effect strip).
     public const int BannerFontSize = 15;
     public const float BannerIconTileSize = 22f;
     public const float BannerIconGlyphInset = 4f;
-    public const float BannerCornerRadius = 12f;
+    public const float BannerCornerRadius = 2f;
     public const float BannerPadLeft = 8f;
     public const float BannerPadRight = 12f;
     public const float BannerPadTop = 6f;
     public const float BannerPadBottom = 6f;
     public const float BannerIconGap = 8f;
     public const float BannerTextWidth = ContentWidth - BannerPadLeft - BannerIconTileSize - BannerIconGap - BannerPadRight;
-    public static readonly Color BannerTextColor = new("#f3f5f8");
-    public static readonly Color BannerGlyphColor = new("#11151b");
+    public static readonly Color BannerTextColor = Nachtrit.Bone;
+    public static readonly Color BannerGlyphColor = Nachtrit.Bone;
 
     // Banner colors by effect type.
-    public static readonly Color BannerDamage = new("#8f2030");
-    public static readonly Color BannerMove = new("#1f4f78");
-    public static readonly Color BannerHeal = new("#246e47");
-    public static readonly Color BannerDraw = new("#1f6675");
+    public static readonly Color BannerDamage = new("#a52a1b");
+    public static readonly Color BannerMove = new("#234a6b");
+    public static readonly Color BannerHeal = new("#2f5a3a");
+    public static readonly Color BannerDraw = new("#245566");
     public static readonly Color BannerDiscard = new("#5a242b");
-    public static readonly Color BannerCorpse = new("#44555a");
+    public static readonly Color BannerCorpse = new("#3d4640");
     public static readonly Color BannerFire = new("#b4531c");
-    public static readonly Color BannerShock = new("#8a7a1f");
-    public static readonly Color BannerRetrigger = new("#5c3f9c");
-    public static readonly Color BannerFallback = new("#2c3a52");
+    public static readonly Color BannerShock = new("#8a6a12");
+    public static readonly Color BannerRetrigger = new("#4a3577");
+    public static readonly Color BannerFallback = new("#2b3347");
 
-    public static readonly Color TileDamage = new("#e4574f");
-    public static readonly Color TileMove = new("#3f8fd1");
-    public static readonly Color TileHeal = new("#3fae6d");
-    public static readonly Color TileDraw = new("#3f9bb8");
-    public static readonly Color TileDiscard = new("#c9484e");
-    public static readonly Color TileCorpse = new("#8e8a9e");
-    public static readonly Color TileFire = new("#f07a1f");
-    public static readonly Color TileShock = new("#e8c22a");
-    public static readonly Color TileRetrigger = new("#9a7ee0");
-    public static readonly Color TileFallback = new("#8b97a8");
+    public static readonly Color TileDamage = new("#d0452e");
+    public static readonly Color TileMove = new("#3a6b96");
+    public static readonly Color TileHeal = new("#4a7d55");
+    public static readonly Color TileDraw = new("#3a7a8a");
+    public static readonly Color TileDiscard = new("#a83a34");
+    public static readonly Color TileCorpse = new("#6f6656");
+    public static readonly Color TileFire = new("#d8622f");
+    public static readonly Color TileShock = new("#b48a25");
+    public static readonly Color TileRetrigger = new("#715d9e");
+    public static readonly Color TileFallback = new("#5a6272");
 
     // Number badges and body text.
-    public static readonly Color BadgeFill = new("#f5f7fa");
-    public static readonly Color BadgeDigit = new("#101318");
-    public static readonly Color SecondaryTextColor = new("#a3adba");
-    public const int SecondaryFontSize = 13;
+    public static readonly Color BadgeFill = Nachtrit.SealRed;
+    public static readonly Color BadgeDigit = Nachtrit.Bone;
+    public static readonly Color SecondaryTextColor = new("#3a2c1f");
+    public const int SecondaryFontSize = 14;
 
-    // Footer pill.
+    // Footer ribbon.
     public const int FooterFontSize = 13;
     public const float FooterHeight = 22f;
     public const float FooterPadX = 16f;
     public const float FooterMinWidth = 74f;
     public const float FooterBottomGap = 4f;
-    public static readonly Color FooterCommon = new("#6d7682");
-    public static readonly Color FooterUncommon = new("#2f8f5c");
-    public static readonly Color FooterRare = new("#2e6db4");
-    public static readonly Color FooterTextColor = new("#f2f5f9");
+    public static readonly Color FooterCommon = new("#3b2f24");
+    public static readonly Color FooterUncommon = Nachtrit.SealRed;
+    public static readonly Color FooterRare = Nachtrit.SealRedDark;
+    public static readonly Color FooterTextColor = Nachtrit.Bone;
 
-    /// <summary>Panel outline color for a card rarity. Common cards get a light outline, rare cards a blue one.</summary>
+    /// <summary>Panel outline color for a card rarity: common ink, uncommon one vermilion ring, rare a heavy vermilion frame.</summary>
     public static Color OutlineColor(string rarity)
     {
         return (rarity ?? "").ToLowerInvariant() switch
@@ -151,7 +151,6 @@ public static class TooltipStyle
         };
     }
 
-    /// <summary>Words drawn in bold inside banner text. White text stays white; only the weight changes.</summary>
     /// <summary>Tile color for a reminder entry icon. Uses the same tile colors as the effect banners.</summary>
     public static Color ReminderIconTileColor(string term)
     {
@@ -178,14 +177,10 @@ public static class TooltipStyle
 
     public static Font CreateTitleFont()
     {
-        return new SystemFont
-        {
-            FontNames = TitleFontNames,
-            FontWeight = 700
-        };
+        return Nachtrit.Display;
     }
 
-    /// <summary>Bold weight for keywords and number digits. Uses the engine font with an embolden variation, so no asset is needed.</summary>
+    /// <summary>Bold weight for keywords and number digits. Uses the old-style serif with an embolden variation.</summary>
     public static Font CreateBoldFont(Font baseFont)
     {
         return new FontVariation
@@ -196,7 +191,7 @@ public static class TooltipStyle
     }
 }
 
-/// <summary>Thin muted horizontal line between two reminder entries in the side tooltip.</summary>
+/// <summary>Hand-inked divider between two reminder entries in the side tooltip.</summary>
 public partial class TooltipDivider : Control
 {
     public TooltipDivider()
@@ -206,12 +201,17 @@ public partial class TooltipDivider : Control
 
     public override void _Draw()
     {
-        float y = Mathf.Floor((Size.Y - TooltipStyle.ReminderDividerThickness) * 0.5f);
-        DrawRect(new Rect2(0f, y, Size.X, TooltipStyle.ReminderDividerThickness), TooltipStyle.ReminderDividerColor);
+        float y = Mathf.Floor(Size.Y * 0.5f);
+        // Broken, hand-ruled ink line with a small red diamond in the middle.
+        float dash = 7f;
+        for (float x = 0f; x < Size.X; x += dash * 1.8f)
+            DrawLine(new Vector2(x, y + Nachtrit.Jitter((int)(x * 3f), 0.6f)), new Vector2(Mathf.Min(Size.X, x + dash), y), TooltipStyle.ReminderDividerColor, TooltipStyle.ReminderDividerThickness, true);
+        Vector2 mid = new(Size.X * 0.5f, y);
+        DrawColoredPolygon(new[] { mid + new Vector2(-4f, 0f), mid + new Vector2(0f, -3.5f), mid + new Vector2(4f, 0f), mid + new Vector2(0f, 3.5f) }, Nachtrit.SealRed);
     }
 }
 
-/// <summary>One colored effect banner: rounded bar, bright icon tile on the left, wrapped effect text.</summary>
+/// <summary>One inked effect strip: dark colored block, stamped seal icon on the left, wrapped effect text.</summary>
 public partial class EffectBanner : PanelContainer
 {
     public void Configure(EffectStep step, TargetRule targetRule, string text, Font bodyFont, Font boldFont)
@@ -224,6 +224,11 @@ public partial class EffectBanner : PanelContainer
         var style = new StyleBoxFlat
         {
             BgColor = TooltipStyle.BannerColor(step.Type, step.Enhancement),
+            BorderColor = Nachtrit.Ink,
+            BorderWidthLeft = 2,
+            BorderWidthRight = 2,
+            BorderWidthTop = 2,
+            BorderWidthBottom = 2,
             CornerRadiusTopLeft = radius,
             CornerRadiusTopRight = radius,
             CornerRadiusBottomLeft = radius,
@@ -256,7 +261,7 @@ public partial class EffectBanner : PanelContainer
     }
 }
 
-/// <summary>A bright rounded icon tile with a dark glyph, like the effect icons in the reference tooltips.</summary>
+/// <summary>A stamped ink seal tile with a bone glyph, like a small wax stamp in the margin of a chapbook.</summary>
 public partial class BannerIcon : Control
 {
     private Texture2D? _icon;
@@ -274,24 +279,21 @@ public partial class BannerIcon : Control
     public override void _Draw()
     {
         float s = Mathf.Min(Size.X, Size.Y);
-        var rect = new Rect2((Size.X - s) * 0.5f, (Size.Y - s) * 0.5f, s, s);
-        var style = new StyleBoxFlat
-        {
-            BgColor = _tileColor,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6
-        };
-        DrawStyleBox(style, rect);
+        var center = new Vector2(Size.X * 0.5f, Size.Y * 0.5f);
+        float radius = s * 0.5f - 0.5f;
+        DrawColoredPolygon(Nachtrit.RoughCircle(center, radius, 12, 31, 0.07f), _tileColor);
+        DrawPolyline(Nachtrit.Closed(Nachtrit.RoughCircle(center, radius, 12, 31, 0.07f)), Nachtrit.Ink, 1.6f, true);
         if (_icon != null)
-            DrawTextureRect(_icon, rect.Grow(-_glyphInset), false, TooltipStyle.BannerGlyphColor);
+        {
+            var rect = new Rect2(center.X - s * 0.5f, center.Y - s * 0.5f, s, s).Grow(-_glyphInset);
+            DrawTextureRect(_icon, rect, false, TooltipStyle.BannerGlyphColor);
+        }
     }
 }
 
 /// <summary>
-/// Wrapped tooltip text. Keywords are drawn in bold white and every number is drawn in a small white
-/// circle with a dark digit. Lines wrap inside the given width and the control reports its full height.
+/// Wrapped tooltip text. Keywords are drawn bold, every number is drawn in a vermilion ink stamp
+/// with a bone digit. Lines wrap inside the given width and the control reports its full height.
 /// </summary>
 public partial class TooltipText : Control
 {
@@ -340,7 +342,7 @@ public partial class TooltipText : Control
         _boldKeywords = boldKeywords;
         _font = bodyFont;
         _boldFont = boldFont;
-        _badgeDiameter = Mathf.Ceil(fontSize * 1.20f);
+        _badgeDiameter = Mathf.Ceil(fontSize * 1.22f);
         int badgeRadius = (int)Mathf.Round(_badgeDiameter * 0.5f);
         _badgeStyle = new StyleBoxFlat
         {
@@ -503,7 +505,7 @@ public partial class TooltipText : Control
     }
 }
 
-/// <summary>Dark chamfered tooltip panel with a bold rarity outline and a centered footer pill.</summary>
+/// <summary>Torn chapbook page pinned to the board, with a rarity ink frame and a wax-sealed ribbon footer.</summary>
 public partial class TooltipPanel : PanelContainer
 {
     private Color _border = TooltipStyle.CommonOutline;
@@ -526,50 +528,33 @@ public partial class TooltipPanel : PanelContainer
         float h = Size.Y;
         if (w <= 0f || h <= 0f) return;
 
-        float inset = TooltipStyle.BorderWidth * 0.5f + 1f;
-        float c = Mathf.Min(TooltipStyle.CornerChamfer, Mathf.Min(w, h) * 0.3f);
-        Vector2[] outline =
+        var page = new Rect2(2f, 2f, w - 4f, h - 4f);
+        Nachtrit.DrawTornPage(this, page, TooltipStyle.PanelBackground, Nachtrit.Ink, 211, innerInset: 8f, stain: 0.06f);
+
+        // Rarity mark: common cards carry the plain ink frame of the page; higher rarities get a vermilion stamped frame.
+        if (_border != Nachtrit.Ink)
         {
-            new(inset + c, inset), new(w - inset - c, inset),
-            new(w - inset, inset + c), new(w - inset, h - inset - c),
-            new(w - inset - c, h - inset), new(inset + c, h - inset),
-            new(inset, h - inset - c), new(inset, inset + c)
-        };
+            DrawPolyline(Nachtrit.Closed(Nachtrit.RoughRect(page.Grow(-2.8f), 307, 1.4f, 20f)), _border, 2.4f, true);
+            if (_border == TooltipStyle.RareOutline)
+                DrawPolyline(Nachtrit.Closed(Nachtrit.RoughRect(page.Grow(-6.5f), 313, 1.1f, 22f)), Nachtrit.WithAlpha(Nachtrit.SealRed, 0.7f), 1.2f, true);
+        }
 
-        // Soft outer glow, then panel fill, then the bold chamfered outline.
-        DrawPolyline(Closed(outline), new Color(_border, TooltipStyle.GlowAlpha), TooltipStyle.GlowWidth, true);
-        DrawColoredPolygon(outline, TooltipStyle.PanelBackground);
-        DrawPolyline(Closed(outline), _border, TooltipStyle.BorderWidth, true);
+        // Two pins at the top corners hold the page to the board.
+        Nachtrit.DrawPin(this, new Vector2(19f, 17f), 5f, 401);
+        Nachtrit.DrawPin(this, new Vector2(w - 19f, 17f), 5f, 409);
 
-        // Footer pill centered on the bottom edge.
+        // Footer ribbon: wax-sealed swallow-tail strip with the rarity name.
         if (!string.IsNullOrEmpty(_footerText) && _footerFont != null)
         {
             Vector2 textSize = _footerFont.GetStringSize(_footerText, HorizontalAlignment.Left, -1, TooltipStyle.FooterFontSize);
             float pillW = Mathf.Max(TooltipStyle.FooterMinWidth, Mathf.Ceil(textSize.X) + TooltipStyle.FooterPadX * 2f);
             float pillH = TooltipStyle.FooterHeight;
             float px = Mathf.Round((w - pillW) * 0.5f);
-            float py = h - pillH - TooltipStyle.FooterBottomGap;
-            int radius = (int)(pillH * 0.5f);
-            var pillStyle = new StyleBoxFlat
-            {
-                BgColor = _footerColor,
-                CornerRadiusTopLeft = radius,
-                CornerRadiusTopRight = radius,
-                CornerRadiusBottomLeft = radius,
-                CornerRadiusBottomRight = radius
-            };
-            DrawStyleBox(pillStyle, new Rect2(px, py, pillW, pillH));
+            float py = h - pillH - TooltipStyle.FooterBottomGap - 2f;
+            Nachtrit.DrawRibbon(this, new Rect2(px, py, pillW, pillH), _footerColor, Nachtrit.Ink, 431);
             float tx = px + (pillW - textSize.X) * 0.5f;
             float ty = py + pillH * 0.5f + (_footerFont.GetAscent(TooltipStyle.FooterFontSize) - _footerFont.GetDescent(TooltipStyle.FooterFontSize)) * 0.5f - 0.5f;
             DrawString(_footerFont, new Vector2(tx, ty), _footerText, HorizontalAlignment.Left, -1, TooltipStyle.FooterFontSize, TooltipStyle.FooterTextColor);
         }
-    }
-
-    private static Vector2[] Closed(Vector2[] points)
-    {
-        var closed = new Vector2[points.Length + 1];
-        Array.Copy(points, closed, points.Length);
-        closed[^1] = points[0];
-        return closed;
     }
 }
