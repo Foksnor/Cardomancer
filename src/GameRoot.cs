@@ -84,6 +84,8 @@ public partial class GameRoot : Control
     private float _dragTilt;
     private int _dragInsert;
     private bool _dragOverHand;
+    private int _dragFromSlot = -1;
+    private float _dragScale = 1f;
     private SlotView? _hoverSlot;
 
     public override void _Ready()
@@ -152,9 +154,10 @@ public partial class GameRoot : Control
 
         for (int i = 0; i < 4; i++)
         {
-            var slot = new SlotView { Position = new Vector2(i % 2 == 0 ? 16 : 166, i < 2 ? 438 : 562) };
+            var slot = new SlotView { Position = new Vector2(i % 2 == 0 ? 10 : 162, i < 2 ? 432 : 560) };
             AddChild(slot);
             slot.Setup(i, _loc, _cardText);
+            slot.CardPressed += OnSlotCardPressed;
             _slotViews[i] = slot;
         }
 
@@ -544,6 +547,7 @@ public partial class GameRoot : Control
     {
         _inputLocked = locked;
         if (locked) HideTooltip();
+        SetCardHoverEnabled(!locked);
         if (_endTurnBtn == null) return;
         if (_state == null)
         {
@@ -1357,10 +1361,9 @@ public partial class GameRoot : Control
         _liftSlot = slotIndex;
         cardView.Visible = false;
 
-        var lift = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 70 };
+        var lift = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 70, HoverEffects = false };
         _fxLayer.AddChild(lift);
-        lift.Setup(cardView.Def, _cardText, compact: true);
-        lift.Size = SlotView.CardSize;
+        lift.Setup(cardView.Def, _cardText, compact: false, faceScale: (float)Anim.SlotCardScale);
         lift.Position = rect.Position;
         lift.PivotOffset = lift.Size * 0.5f;
         _liftCard = lift;
@@ -1442,33 +1445,78 @@ public partial class GameRoot : Control
         }
     }
 
+    private void OnSlotCardPressed(SlotView slot, CardView card)
+    {
+        if (_state == null || _state.Phase != Phases.Player || _inputLocked || _dragging) return;
+        var player = _engine.Player(_state);
+        if (player == null) return;
+        int slotIndex = slot.SlotIndex;
+        if (slotIndex < 0 || slotIndex >= player.Slots.Count) return;
+        var inst = player.Slots[slotIndex].Card;
+        if (inst == null || card.Def == null) return;
+        StartDragFromSlot(slot, card, inst);
+    }
+
     private void StartDrag(CardView card, int handIndex, int uid)
     {
-        _dragging = true;
+        _dragFromSlot = -1;
         _dragUid = uid;
         _dragHandIndex = handIndex;
         _dragSource = card;
         card.Visible = false;
-        HideTooltip();
-
-        _dragGhost = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 50 };
-        _fxLayer.AddChild(_dragGhost);
-        _dragGhost.Setup(card.Def, _cardText, compact: false);
-        _dragGhost.Size = CardView.FullSize;
-        _dragGhost.PivotOffset = CardView.FullSize * 0.5f;
-        _dragGhost.Scale = new Vector2((float)Anim.DragLiftScale, (float)Anim.DragLiftScale);
-        _dragGhost.Position = card.Position;
-        _dragGhost.Rotation = 0f;
-
-        _lastDragMouse = _mousePos;
-        _dragVelocityX = 0f;
-        _dragTilt = 0f;
+        BeginDrag(card.Def, card.Position, (float)Anim.DragLiftScale);
         int handCount = _engine.Player(_state!)?.Hand.Count ?? 1;
         _dragOverHand = IsOverHand(_mousePos);
         _dragInsert = Mathf.Clamp(handIndex, 0, Math.Max(0, handCount - 1));
         UpdateDragInsertFromMouse();
         ApplyDragPreview();
         UpdateSlotHover();
+    }
+
+    private void StartDragFromSlot(SlotView slot, CardView card, CardInstance inst)
+    {
+        _dragFromSlot = slot.SlotIndex;
+        _dragUid = inst.Uid;
+        _dragHandIndex = -1;
+        _dragSource = card;
+        slot.SetCardHiddenForDrag(true);
+        Vector2 startCenter = card.GlobalPosition + card.Size * 0.5f;
+        BeginDrag(card.Def, startCenter - CardView.FullSize * 0.5f, (float)Anim.SlotCardScale);
+        _dragInsert = 0;
+        _dragOverHand = false;
+        UpdateDragInsertFromMouse();
+        ApplyDragPreview();
+        UpdateSlotHover();
+    }
+
+    private void BeginDrag(CardDef def, Vector2 ghostPosition, float startScale)
+    {
+        _dragging = true;
+        HideTooltip();
+        SetCardHoverEnabled(false);
+        foreach (var s in _slotViews)
+            if (s != null) s.DragGlow = true;
+
+        _dragGhost = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 50, HoverEffects = false };
+        _fxLayer.AddChild(_dragGhost);
+        _dragGhost.Setup(def, _cardText, compact: false);
+        _dragGhost.PivotOffset = CardView.FullSize * 0.5f;
+        _dragGhost.Scale = Vector2.One * startScale;
+        _dragGhost.Position = ghostPosition;
+        _dragGhost.Rotation = 0f;
+        _dragScale = startScale;
+
+        _lastDragMouse = _mousePos;
+        _dragVelocityX = 0f;
+        _dragTilt = 0f;
+    }
+
+    private void SetCardHoverEnabled(bool enabled)
+    {
+        foreach (var view in _handViews.Values)
+            if (view != null && GodotObject.IsInstanceValid(view)) view.HoverEffects = enabled;
+        foreach (var slot in _slotViews)
+            if (slot != null) slot.SetHoverEnabled(enabled);
     }
 
     /// <summary>
@@ -1482,40 +1530,68 @@ public partial class GameRoot : Control
         var player = _engine.Player(_state);
         if (player == null) return;
         int n = player.Hand.Count;
+        bool fromSlot = _dragFromSlot >= 0;
+        bool wasOver = _dragOverHand;
+        bool over = IsOverHand(_mousePos) && (!fromSlot || n > 0);
+        _dragOverHand = over;
+
+        float dragCenterX = _dragGhost != null && GodotObject.IsInstanceValid(_dragGhost)
+            ? _dragGhost.Position.X + CardView.FullSize.X * 0.5f
+            : _mousePos.X;
+        float width = CardView.FullSize.X;
+        float edge = (float)Anim.DragReorderEdge;
+
+        if (fromSlot)
+        {
+            if (n == 0) { _dragInsert = 0; return; }
+            if (!over) return;
+            int maxInsert = n;
+            int insert = (!wasOver || _dragInsert > maxInsert) ? 0 : Mathf.Clamp(_dragInsert, 0, maxInsert);
+            float spacing = HandSpacing(n + 1);
+            while (insert < maxInsert)
+            {
+                float nextCardX = HandLeft + (insert + 1) * spacing;
+                float leftThreshold = nextCardX + width * edge;
+                if (dragCenterX > leftThreshold) insert++;
+                else break;
+            }
+            while (insert > 0)
+            {
+                float prevCardX = HandLeft + (insert - 1) * spacing;
+                float rightThreshold = prevCardX + width * (1f - edge);
+                if (dragCenterX < rightThreshold) insert--;
+                else break;
+            }
+            _dragInsert = insert;
+            return;
+        }
+
         int remaining = Math.Max(0, n - 1);
-        _dragOverHand = IsOverHand(_mousePos);
-        int insert = Mathf.Clamp(_dragInsert, 0, remaining);
+        int handInsert = Mathf.Clamp(_dragInsert, 0, remaining);
         if (remaining == 0)
         {
             _dragInsert = 0;
             return;
         }
 
-        // The dragged card's center matches the mouse X when it is not lagging behind.
-        float dragCenterX = _dragGhost != null && GodotObject.IsInstanceValid(_dragGhost)
-            ? _dragGhost.Position.X + CardView.FullSize.X * 0.5f
-            : _mousePos.X;
-        float spacing = HandSpacing(n);
-        float width = CardView.FullSize.X;
-        float edge = (float)Anim.DragReorderEdge;
-
+        float handSpacing = HandSpacing(n);
         // Moving right: cross the left 25% threshold of the next displayed card.
-        while (insert < remaining)
+        while (handInsert < remaining)
         {
-            float nextCardX = HandLeft + (insert + 1) * spacing;
+            float nextCardX = HandLeft + (handInsert + 1) * handSpacing;
             float leftThreshold = nextCardX + width * edge;
-            if (dragCenterX > leftThreshold) insert++;
+            if (dragCenterX > leftThreshold) handInsert++;
             else break;
         }
         // Moving left: cross the right 25% threshold of the previous displayed card.
-        while (insert > 0)
+        while (handInsert > 0)
         {
-            float prevCardX = HandLeft + (insert - 1) * spacing;
+            float prevCardX = HandLeft + (handInsert - 1) * handSpacing;
             float rightThreshold = prevCardX + width * (1f - edge);
-            if (dragCenterX < rightThreshold) insert--;
+            if (dragCenterX < rightThreshold) handInsert--;
             else break;
         }
-        _dragInsert = insert;
+        _dragInsert = handInsert;
     }
 
     private void ApplyDragPreview()
@@ -1525,8 +1601,23 @@ public partial class GameRoot : Control
         if (player == null) return;
         int n = player.Hand.Count;
         if (n <= 0) return;
-        int remaining = n - 1;
         bool over = _dragOverHand;
+
+        if (_dragFromSlot >= 0)
+        {
+            int spacingCount = over ? n + 1 : n;
+            for (int i = 0; i < n; i++)
+            {
+                int uid = player.Hand[i].Uid;
+                if (!_handViews.TryGetValue(uid, out var view)) continue;
+                int targetIndex = over && i >= _dragInsert ? i + 1 : i;
+                view.Visible = true;
+                TweenHandView(uid, view, HandSlotPos(targetIndex, spacingCount));
+            }
+            return;
+        }
+
+        int remaining = n - 1;
         int k = 0;
         for (int i = 0; i < n; i++)
         {
@@ -1581,18 +1672,34 @@ public partial class GameRoot : Control
         var ghost = _dragGhost;
         int uid = _dragUid;
         int handIndex = _dragHandIndex;
+        int fromSlot = _dragFromSlot;
+        bool overHand = _dragOverHand;
+        int insert = _dragInsert;
         _dragGhost = null;
         _dragSource = null;
         _dragUid = -1;
         _dragHandIndex = -1;
+        _dragFromSlot = -1;
+        _dragOverHand = false;
         _hoverSlot = null;
         foreach (var s in _slotViews)
-            if (s != null) s.DropHighlight = false;
+        {
+            if (s == null) continue;
+            s.DropHighlight = false;
+            s.DragGlow = false;
+        }
         HideTooltip();
+
+        if (fromSlot >= 0)
+        {
+            await FinishSlotDragAsync(state, ghost, uid, fromSlot, overHand, insert);
+            return;
+        }
 
         if (player == null || ghost == null || handIndex < 0 || handIndex >= player.Hand.Count || player.Hand[handIndex].Uid != uid)
         {
             if (ghost != null && GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+            SetCardHoverEnabled(true);
             Refresh();
             return;
         }
@@ -1607,13 +1714,13 @@ public partial class GameRoot : Control
             }
             else
             {
-                int insert = _dragInsert;
+                int to = insert;
                 var card = player.Hand[handIndex];
                 player.Hand.RemoveAt(handIndex);
-                insert = Mathf.Clamp(insert, 0, player.Hand.Count);
-                player.Hand.Insert(insert, card);
+                to = Mathf.Clamp(to, 0, player.Hand.Count);
+                player.Hand.Insert(to, card);
 
-                Vector2 target = HandSlotPos(insert, player.Hand.Count);
+                Vector2 target = HandSlotPos(to, player.Hand.Count);
                 LayoutHandViews(state, skipUid: uid, animate: true);
                 var tween = ghost.CreateTween();
                 tween.SetParallel(true);
@@ -1636,6 +1743,160 @@ public partial class GameRoot : Control
         }
     }
 
+    private Vector2 SlotInsertCenter(SlotView slot)
+    {
+        return slot.CardRect().Position - new Vector2(0f, (float)Anim.SlotInsertDrop) + SlotView.CardSize * 0.5f;
+    }
+
+    private CardView MakeGhostCard(CardDef def, Vector2 position, Vector2 scale, int z)
+    {
+        var ghost = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = z, HoverEffects = false };
+        _fxLayer.AddChild(ghost);
+        ghost.Setup(def, _cardText, compact: false);
+        ghost.PivotOffset = CardView.FullSize * 0.5f;
+        ghost.Scale = scale;
+        ghost.Position = position;
+        return ghost;
+    }
+
+    private async Task WaitTweenAsync(Tween tween)
+    {
+        await ToSignal(tween, Tween.SignalName.Finished);
+    }
+
+    private async Task FlyGhostToAsync(CardView ghost, Vector2 targetCenter, float endScale, float endRotation, double time)
+    {
+        Vector2 endPos = targetCenter - CardView.FullSize * 0.5f;
+        var tween = ghost.CreateTween();
+        tween.SetParallel(true);
+        tween.TweenProperty(ghost, "position", endPos, time).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(ghost, "scale", Vector2.One * endScale, time).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(ghost, "rotation", endRotation, time);
+        tween.TweenProperty(ghost, "modulate", Colors.White, time);
+        await ToSignal(tween, Tween.SignalName.Finished);
+    }
+
+    private void SyncSlotView(int index)
+    {
+        if (_state == null) return;
+        var player = _engine.Player(_state);
+        if (player == null) return;
+        if (index < 0 || index >= _slotViews.Length || index >= player.Slots.Count) return;
+        var slot = player.Slots[index];
+        CardDef? def = slot.Card != null ? _data.Card(slot.Card) : null;
+        _slotViews[index].SetData(slot.Card?.Uid, def, slot.Enhancement, slot.Charges, ShowCardTooltip, _ => HideTooltip());
+    }
+
+    private async Task FinishSlotDragAsync(GameState state, CardView? ghost, int uid, int sourceSlotIndex, bool overHand, int insert)
+    {
+        var player = _engine.Player(state);
+        var sourceSlot = sourceSlotIndex >= 0 && sourceSlotIndex < _slotViews.Length ? _slotViews[sourceSlotIndex] : null;
+        if (player == null || ghost == null || !GodotObject.IsInstanceValid(ghost) || sourceSlot == null ||
+            sourceSlotIndex >= player.Slots.Count || player.Slots[sourceSlotIndex].Card == null || player.Slots[sourceSlotIndex].Card!.Uid != uid)
+        {
+            if (ghost != null && GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+            sourceSlot?.SetCardHiddenForDrag(false);
+            SetCardHoverEnabled(true);
+            Refresh();
+            return;
+        }
+
+        var targetSlot = SlotAt(_mousePos);
+        bool moveToSlot = targetSlot != null && targetSlot.SlotIndex != sourceSlotIndex &&
+                          targetSlot.SlotIndex >= 0 && targetSlot.SlotIndex < player.Slots.Count &&
+                          player.Slots[targetSlot.SlotIndex].Card == null;
+        bool swapWithHand = targetSlot == null && overHand && player.Hand.Count > 0;
+
+        LockInput(true);
+        try
+        {
+            if (!moveToSlot && !swapWithHand)
+            {
+                // Drop on its own slot or outside a valid place: slide back into the source slot.
+                Vector2 targetCenter = SlotInsertCenter(sourceSlot);
+                await FlyGhostToAsync(ghost, targetCenter, (float)Anim.SlotCardScale, 0f, Anim.SlotReturn);
+                if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                LayoutHandViews(state, skipUid: uid, animate: true);
+                sourceSlot.SetCardHiddenForDrag(false);
+                sourceSlot.PrepareInsertSlide();
+                await sourceSlot.PlayInsertSlideAsync(Anim.SlotSlideIn);
+            }
+            else if (moveToSlot)
+            {
+                if (!_engine.MoveSlotCard(state, sourceSlotIndex, targetSlot!.SlotIndex))
+                {
+                    if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                    sourceSlot.SetCardHiddenForDrag(false);
+                }
+                else
+                {
+                    LayoutHandViews(state, skipUid: uid, animate: true);
+                    Vector2 targetCenter = SlotInsertCenter(targetSlot);
+                    await FlyGhostToAsync(ghost, targetCenter, (float)Anim.SlotCardScale, 0f, Anim.CardSwap);
+                    if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                    SyncSlotView(sourceSlotIndex);
+                    targetSlot.PrepareInsertSlide();
+                    SyncSlotView(targetSlot.SlotIndex);
+                    await targetSlot.PlayInsertSlideAsync(Anim.SlotSlideIn);
+                }
+            }
+            else
+            {
+                // Swap with a hand card: slot card goes to that hand position, hand card goes into the slot.
+                int handIndex = Mathf.Clamp(insert, 0, player.Hand.Count - 1);
+                var handCard = player.Hand[handIndex];
+                int handCardUid = handCard.Uid;
+                CardDef handDef = _data.Card(handCard);
+                bool hasHandView = _handViews.TryGetValue(handCardUid, out var handView) && handView != null && GodotObject.IsInstanceValid(handView);
+                Vector2 handStart = hasHandView ? handView!.Position : HandSlotPos(handIndex, player.Hand.Count);
+                if (hasHandView) handView!.Visible = false;
+
+                if (!_engine.SwapSlotWithHand(state, sourceSlotIndex, handIndex))
+                {
+                    if (hasHandView) handView!.Visible = true;
+                    if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                    sourceSlot.SetCardHiddenForDrag(false);
+                }
+                else
+                {
+                    CardView handGhost = MakeGhostCard(handDef, handStart, Vector2.One, 60);
+                    LayoutHandViews(state, skipUid: uid, animate: true);
+                    Vector2 handTarget = HandSlotPos(handIndex, player.Hand.Count);
+                    var toHand = ghost.CreateTween();
+                    toHand.SetParallel(true);
+                    toHand.TweenProperty(ghost, "position", handTarget, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                    toHand.TweenProperty(ghost, "scale", Vector2.One, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                    toHand.TweenProperty(ghost, "rotation", 0f, Anim.CardSwap);
+                    toHand.TweenProperty(ghost, "modulate", Colors.White, Anim.CardSwap);
+                    Vector2 slotCenter = SlotInsertCenter(sourceSlot);
+                    var toSlot = handGhost.CreateTween();
+                    toSlot.SetParallel(true);
+                    toSlot.TweenProperty(handGhost, "position", slotCenter - CardView.FullSize * 0.5f, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                    toSlot.TweenProperty(handGhost, "scale", Vector2.One * (float)Anim.SlotCardScale, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                    toSlot.TweenProperty(handGhost, "rotation", 0f, Anim.CardSwap);
+                    await Task.WhenAll(WaitTweenAsync(toHand), WaitTweenAsync(toSlot));
+                    if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                    if (GodotObject.IsInstanceValid(handGhost)) handGhost.QueueFree();
+
+                    sourceSlot.PrepareInsertSlide();
+                    SyncBoard(state, animate: false);
+                    await sourceSlot.PlayInsertSlideAsync(Anim.SlotSlideIn);
+                }
+            }
+        }
+        catch (System.Exception ex)
+        {
+            GD.PushError("Slot card animation failed: " + ex);
+            if (ghost != null && GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+            sourceSlot.SetCardHiddenForDrag(false);
+        }
+        finally
+        {
+            LockInput(false);
+            Refresh();
+        }
+    }
+
     private async Task AnimatePlaceOrSwapAsync(GameState state, ActorState player, CardView ghost, int uid, int handIndex, SlotView slot)
     {
         var oldCard = player.Slots[slot.SlotIndex].Card;
@@ -1647,7 +1908,7 @@ public partial class GameRoot : Control
             return;
         }
 
-        // Old slot card flies to its new place in the hand.
+        // Old slot card flies from the slot to its new place in the hand.
         CardView? oldGhost = null;
         if (oldCard != null)
         {
@@ -1655,16 +1916,10 @@ public partial class GameRoot : Control
             if (newIndex >= 0)
             {
                 Vector2 oldTarget = HandSlotPos(newIndex, player.Hand.Count);
-                oldGhost = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 60 };
-                _fxLayer.AddChild(oldGhost);
-                oldGhost.Setup(_data.Card(oldCard), _cardText, compact: false);
-                oldGhost.Size = CardView.FullSize;
-                oldGhost.PivotOffset = CardView.FullSize * 0.5f;
-                float startScale = 0.56f;
                 Vector2 slotCenter = slotRect.Position + slotRect.Size * 0.5f;
-                oldGhost.Position = slotCenter - CardView.FullSize * startScale * 0.5f;
-                oldGhost.Scale = Vector2.One * startScale;
-                oldGhost.Rotation = -0.08f;
+                float startScale = (float)Anim.SlotCardScale;
+                oldGhost = MakeGhostCard(_data.Card(oldCard), slotCenter - CardView.FullSize * 0.5f, Vector2.One * startScale, 60);
+                oldGhost.Rotation = -0.06f;
                 var tw = oldGhost.CreateTween();
                 tw.SetParallel(true);
                 tw.TweenProperty(oldGhost, "position", oldTarget, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
@@ -1676,19 +1931,16 @@ public partial class GameRoot : Control
         // Other hand cards move to their new places while the cards fly.
         LayoutHandViews(state, skipUid: uid, animate: true);
 
-        // Hand card flies into the slot.
-        float endScale = 0.56f;
-        Vector2 endPos = slotRect.Position + slotRect.Size * 0.5f - CardView.FullSize * endScale * 0.5f;
-        var tween = ghost.CreateTween();
-        tween.SetParallel(true);
-        tween.TweenProperty(ghost, "position", endPos, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
-        tween.TweenProperty(ghost, "scale", Vector2.One * endScale, Anim.CardSwap).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
-        tween.TweenProperty(ghost, "rotation", 0f, Anim.CardSwap);
-        tween.TweenProperty(ghost, "modulate", new Color(1, 1, 1, 0.25f), Anim.CardSwap);
-
-        await WaitSeconds(Anim.CardSwap + 0.02);
+        // Hand card flies above the target slot, then slides down into it.
+        Vector2 targetCenter = SlotInsertCenter(slot);
+        Task ghostFlight = FlyGhostToAsync(ghost, targetCenter, (float)Anim.SlotCardScale, 0f, Anim.CardSwap);
+        await Task.WhenAll(ghostFlight, WaitSeconds(Anim.CardSwap));
         if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
         if (oldGhost != null && GodotObject.IsInstanceValid(oldGhost)) oldGhost.QueueFree();
+
+        slot.PrepareInsertSlide();
+        SyncSlotView(slot.SlotIndex);
+        await slot.PlayInsertSlideAsync(Anim.SlotSlideIn);
     }
 
     private void LayoutHandViews(GameState state, int skipUid, bool animate)
@@ -1724,6 +1976,8 @@ public partial class GameRoot : Control
         // Card follows the mouse, floating slightly above it.
         Vector2 desired = _mousePos - new Vector2((float)Anim.DragHoldOffsetX, (float)Anim.DragHoldOffsetY);
         _dragGhost.Position = _dragGhost.Position.Lerp(desired, 1f - Mathf.Exp(-(float)Anim.DragFollow * dt));
+        _dragScale = Mathf.Lerp(_dragScale, (float)Anim.DragLiftScale, 1f - Mathf.Exp(-(float)Anim.DragPickupRate * dt));
+        _dragGhost.Scale = Vector2.One * _dragScale;
 
         // Slight tilt from horizontal speed.
         float tiltTarget = Mathf.Clamp(-_dragVelocityX * (float)Anim.DragTiltGain, -(float)Anim.DragMaxTilt, (float)Anim.DragMaxTilt);
@@ -1938,6 +2192,7 @@ public partial class GameRoot : Control
         if (player == null) return;
 
         SyncBoard(_state, animate: false);
+        SetCardHoverEnabled(!_inputLocked && !_dragging);
         _statusLabel.Text = _state.Phase switch
         {
             Phases.Player => _loc.T("ui.drag_hint"),
@@ -1962,7 +2217,7 @@ public partial class GameRoot : Control
         {
             var slot = player.Slots[i];
             CardDef? def = slot.Card != null ? _data.Card(slot.Card) : null;
-            _slotViews[i].SetData(def, slot.Enhancement, slot.Charges, ShowCardTooltip, _ => HideTooltip());
+            _slotViews[i].SetData(slot.Card?.Uid, def, slot.Enhancement, slot.Charges, ShowCardTooltip, _ => HideTooltip());
         }
 
         SyncHand(state, animate);
@@ -2013,6 +2268,7 @@ public partial class GameRoot : Control
                 view.Size = CardView.FullSize;
                 view.PivotOffset = CardView.FullSize * 0.5f;
                 int uid = inst.Uid;
+                view.HoverEffects = !_inputLocked && !_dragging;
                 view.Hovered += ShowCardTooltip;
                 view.Unhovered += _ => HideTooltip();
                 view.GuiInput += ev => OnHandCardInput(view, uid, ev);

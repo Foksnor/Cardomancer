@@ -156,6 +156,43 @@ public sealed class GameEngine
     }
 
     /// <summary>
+    /// Swaps a slotted card with a hand card: the slotted card takes the hand card's place
+    /// and the hand card goes into the slot. Slot enhancements stay on the slot.
+    /// </summary>
+    public bool SwapSlotWithHand(GameState s, int slotIndex, int handIndex)
+    {
+        if (s.Phase != Phases.Player) return false;
+        var player = Player(s);
+        if (player == null || !player.Alive) return false;
+        if (slotIndex < 0 || slotIndex >= player.Slots.Count) return false;
+        if (handIndex < 0 || handIndex >= player.Hand.Count) return false;
+        var slot = player.Slots[slotIndex];
+        if (slot.Card == null) return false;
+
+        var handCard = player.Hand[handIndex];
+        player.Hand[handIndex] = slot.Card;
+        slot.Card = handCard;
+        return true;
+    }
+
+    /// <summary>Moves a slotted card into an empty slot. Enhancements stay on their slots.</summary>
+    public bool MoveSlotCard(GameState s, int fromSlot, int toSlot)
+    {
+        if (s.Phase != Phases.Player) return false;
+        var player = Player(s);
+        if (player == null || !player.Alive) return false;
+        if (fromSlot < 0 || fromSlot >= player.Slots.Count) return false;
+        if (toSlot < 0 || toSlot >= player.Slots.Count) return false;
+        if (fromSlot == toSlot) return false;
+        var from = player.Slots[fromSlot];
+        var to = player.Slots[toSlot];
+        if (from.Card == null || to.Card != null) return false;
+        to.Card = from.Card;
+        from.Card = null;
+        return true;
+    }
+
+    /// <summary>
     /// End Turn: discard unplayed hand, resolve player slots left to right, then enemy phase.
     /// Leaves Phase as RoundComplete, Won, or Lost. The caller saves after a complete round,
     /// then calls StartNextTurn.

@@ -16,26 +16,84 @@ public partial class CardView : Control
 
     private CardText _text = null!;
     private Color _rarityColor = Colors.Gray;
+    private float _faceScale = 1f;
+    private float _highlight;
+    private float _lift;
+    private bool _hoverVisual;
+    private bool _hoverEffects = true;
+    private Tween? _hoverTween;
 
     public static readonly Vector2 FullSize = new(108, 164);
     public static readonly Vector2 CompactSize = new(142, 84);
 
+    /// <summary>When false, hover does not highlight or lift the card (for example while dragging).</summary>
+    public bool HoverEffects
+    {
+        get => _hoverEffects;
+        set
+        {
+            if (_hoverEffects == value) return;
+            _hoverEffects = value;
+            if (!value) SetHoverVisual(false);
+        }
+    }
+
+    /// <summary>Pixels the card drawing shifts up on hover. Zero for slotted cards (the slot slides them).</summary>
+    public float HoverLift { get; set; } = (float)Anim.CardHoverLift;
+
     public CardView()
     {
         MouseFilter = MouseFilterEnum.Stop;
-        MouseEntered += () => Hovered?.Invoke(this);
-        MouseExited += () => Unhovered?.Invoke(this);
+        MouseEntered += () =>
+        {
+            if (HoverEffects) SetHoverVisual(true);
+            Hovered?.Invoke(this);
+        };
+        MouseExited += () =>
+        {
+            SetHoverVisual(false);
+            Unhovered?.Invoke(this);
+        };
     }
 
-    public void Setup(CardDef def, CardText text, bool compact)
+    public void Setup(CardDef def, CardText text, bool compact, float faceScale = 1f)
     {
         Def = def;
         _text = text;
         Compact = compact;
+        _faceScale = compact ? 1f : faceScale;
         _rarityColor = IconLibrary.RarityColor(def.Rarity);
-        CustomMinimumSize = compact ? CompactSize : FullSize;
-        Size = compact ? CompactSize : FullSize;
+        Vector2 size = compact ? CompactSize : FullSize * _faceScale;
+        CustomMinimumSize = size;
+        Size = size;
         MouseDefaultCursorShape = CursorShape.PointingHand;
+        QueueRedraw();
+    }
+
+    private void SetHoverVisual(bool on)
+    {
+        if (_hoverVisual == on) return;
+        _hoverVisual = on;
+        _hoverTween?.Kill();
+        float targetHighlight = on ? 1f : 0f;
+        float targetLift = on ? HoverLift : 0f;
+        _hoverTween = CreateTween();
+        _hoverTween.SetParallel(true);
+        _hoverTween.TweenMethod(Callable.From<float>(SetHighlightValue), _highlight, targetHighlight, Anim.CardHoverTime)
+            .SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+        _hoverTween.TweenMethod(Callable.From<float>(SetLiftValue), _lift, targetLift, Anim.CardHoverTime)
+            .SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+    }
+
+    private void SetHighlightValue(float value)
+    {
+        _highlight = value;
+        QueueRedraw();
+    }
+
+    private void SetLiftValue(float value)
+    {
+        _lift = value;
         QueueRedraw();
     }
 
@@ -51,9 +109,14 @@ public partial class CardView : Control
     public override void _Draw()
     {
         if (Def == null) return;
-        var rect = new Rect2(Vector2.Zero, Size);
-        float w = Size.X;
-        float h = Size.Y;
+
+        Vector2 logical = Compact ? Size : FullSize;
+        float w = logical.X;
+        float h = logical.Y;
+        if (!Mathf.IsEqualApprox(_faceScale, 1f) || Mathf.Abs(_lift) > 0.001f)
+            DrawSetTransform(new Vector2(0f, -_lift), 0f, Vector2.One * _faceScale);
+
+        var rect = new Rect2(Vector2.Zero, logical);
 
         // Background and rarity border.
         DrawRect(rect, new Color("#1b2230"));
@@ -72,7 +135,7 @@ public partial class CardView : Control
 
         if (Compact)
         {
-            // Compact slot face: art on the left, name and short steps on the right.
+            // Compact face: art on the left, name and short steps on the right.
             var artRect = new Rect2(7, 9, 22, 22);
             DrawRect(artRect, accent.Darkened(0.45f));
             DrawTextureRect(IconLibrary.Get(Def.Art), artRect.Grow(-3), false, Colors.White);
@@ -86,13 +149,12 @@ public partial class CardView : Control
                 DrawString(font, new Vector2(24, y), Fit(_text.ShortStep(step), font, 10, w - 30), HorizontalAlignment.Left, w - 30, 10, new Color("#cfd8e3"));
                 y += 15;
             }
-            // Target line for utility cards without damage steps is on the tooltip.
             if (Def.Steps.Count == 0)
                 DrawString(font, new Vector2(34, 38), _text.TargetLine(Def), HorizontalAlignment.Left, w - 40, 9, new Color("#9aa7b8"));
             return;
         }
 
-        // Full hand / pile / reward face.
+        // Full portrait face used by the hand, piles, and slots (slots draw the same face scaled).
         DrawFittedName(font, name, 4, 20, w - 8, 12, 9, HorizontalAlignment.Center, new Color("#f2f5f9"));
 
         var art = new Rect2(w / 2 - 25, 27, 50, 50);
@@ -112,6 +174,14 @@ public partial class CardView : Control
         }
         if (sy > h - 8)
             DrawString(font, new Vector2(5, h - 6), "...", HorizontalAlignment.Right, w - 10, 10, new Color("#9aa7b8"));
+
+        if (_highlight > 0.001f)
+        {
+            float a = _highlight;
+            DrawRect(new Rect2(-2f, -2f, w + 4f, h + 4f), new Color(Anim.CardHoverColor, Anim.CardHoverHaloAlpha * a), false, Anim.CardHoverHaloWidth);
+            DrawRect(new Rect2(0.5f, 0.5f, w - 1f, h - 1f), new Color(Anim.CardHoverColor, a), false, Anim.CardHoverBorderWidth);
+            DrawRect(new Rect2(2.5f, 2.5f, w - 5f, h - 5f), new Color(Anim.CardHoverInnerColor, Anim.CardHoverInnerAlpha * a), false, 1f);
+        }
     }
 
     private void DrawFittedName(Font font, string name, float x, float y, float width, int preferred, int minimum, HorizontalAlignment align, Color color)

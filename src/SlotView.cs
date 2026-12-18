@@ -1,37 +1,75 @@
+using System.Threading.Tasks;
 using Cardomancer.Core;
 using Godot;
 
 namespace Cardomancer.Game;
 
-/// <summary>One active slot: shows the card face, or an empty slot, plus enhancement and charges.</summary>
+/// <summary>
+/// One active slot. The bay is card shaped and holds a full portrait card face. The card sits
+/// tucked inside the bay (clipped at the bottom lip) and slides up a little on hover.
+/// </summary>
 public partial class SlotView : Control
 {
     public int SlotIndex { get; private set; }
     public CardView? Card { get; private set; }
-    private bool _dropHighlight;
+    public event System.Action<SlotView, CardView>? CardPressed;
+
     public bool DropHighlight
     {
         get => _dropHighlight;
         set { _dropHighlight = value; QueueRedraw(); }
     }
 
+    public bool DragGlow
+    {
+        get => _dragGlow;
+        set
+        {
+            if (_dragGlow == value) return;
+            _dragGlow = value;
+            _dragGlowTween?.Kill();
+            _dragGlowTween = CreateTween();
+            _dragGlowTween.TweenMethod(Callable.From<float>(SetDragGlowValue), _dragGlowAmount, value ? 1f : 0f, Anim.SlotGlowTime)
+                .SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+        }
+    }
+
+    private bool _dropHighlight;
+    private bool _dragGlow;
+    private float _dragGlowAmount;
+    private Tween? _dragGlowTween;
+
     private CardText _text = null!;
     private Loc _loc = null!;
+    private int? _uid;
     private CardDef? _def;
     private EnhancementType? _enhancement;
     private int _charges;
     private Label _slotLabel = null!;
     private Label _enhanceLabel = null!;
-    private Control _cardHolder = null!;
     private TextureRect _enhanceIcon = null!;
+    private Control _cardClip = null!;
+    private bool _hoverEnabled = true;
+    private bool _cardHovered;
+    private bool _cardHidden;
+    private bool _pendingInsert;
+    private Tween? _slideTween;
+    private System.Action<CardView>? _onHover;
+    private System.Action<CardView>? _onUnhover;
 
     private float _glow;
     private Color _glowColor = new("#e0b341");
     private Tween? _glowTween;
     private Tween? _scaleTween;
 
-    public static readonly Vector2 SlotSize = new(146, 120);
-    public static readonly Vector2 CardSize = new(142, 84);
+    public static readonly Vector2 SlotSize = new(154, 126);
+    public static readonly Vector2 CardSize = CardView.FullSize * (float)Anim.SlotCardScale;
+    private static readonly Rect2 BayRect = new(4, 2, 92, 120);
+    private const float ClipExtraTop = 28f;
+
+    private float CardX => BayRect.Position.X + (BayRect.Size.X - CardSize.X) * 0.5f;
+    private float ClipHomeY => (float)Anim.SlotTuck - (BayRect.Position.Y - ClipExtraTop);
+    private Vector2 CardHomeLocal => new(CardX, ClipHomeY);
 
     public void Setup(int slotIndex, Loc loc, CardText text)
     {
@@ -40,53 +78,168 @@ public partial class SlotView : Control
         _text = text;
         CustomMinimumSize = SlotSize;
         Size = SlotSize;
-        MouseFilter = MouseFilterEnum.Stop;
+        MouseFilter = MouseFilterEnum.Ignore;
         PivotOffset = SlotSize * 0.5f;
 
-        _slotLabel = new Label { Text = loc.T("ui.slot_number", slotIndex + 1), Position = new Vector2(6, 2) };
-        _slotLabel.AddThemeFontSizeOverride("font_size", 10);
+        _slotLabel = new Label { Text = loc.T("ui.slot_number", slotIndex + 1), Position = new Vector2(100, 4), Size = new Vector2(52, 14), MouseFilter = MouseFilterEnum.Ignore, HorizontalAlignment = HorizontalAlignment.Center };
+        _slotLabel.AddThemeFontSizeOverride("font_size", 9);
         _slotLabel.AddThemeColorOverride("font_color", new Color("#8b97a8"));
-        _slotLabel.MouseFilter = MouseFilterEnum.Ignore;
 
-        _enhanceIcon = new TextureRect { Position = new Vector2(6, SlotSize.Y - 19), Size = new Vector2(13, 13), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
-        _enhanceLabel = new Label { Position = new Vector2(22, SlotSize.Y - 21), Size = new Vector2(SlotSize.X - 24, 18), MouseFilter = MouseFilterEnum.Ignore };
-        _enhanceLabel.AddThemeFontSizeOverride("font_size", 10);
+        _enhanceIcon = new TextureRect { Position = new Vector2(119, 36), Size = new Vector2(14, 14), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
+        _enhanceLabel = new Label
+        {
+            Position = new Vector2(99, 53),
+            Size = new Vector2(54, 52),
+            MouseFilter = MouseFilterEnum.Ignore,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _enhanceLabel.AddThemeFontSizeOverride("font_size", 8);
 
-        _cardHolder = new Control { Position = new Vector2(2, 13), Size = CardSize, MouseFilter = MouseFilterEnum.Ignore };
+        _cardClip = new Control
+        {
+            Position = new Vector2(BayRect.Position.X, BayRect.Position.Y - ClipExtraTop),
+            Size = new Vector2(BayRect.Size.X, BayRect.Size.Y + ClipExtraTop),
+            ClipContents = true,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        AddChild(_cardClip);
         AddChild(_slotLabel);
-        AddChild(_cardHolder);
         AddChild(_enhanceIcon);
         AddChild(_enhanceLabel);
     }
 
-    /// <summary>Global rectangle of the card area, used for card flight animations.</summary>
-    public Rect2 CardRect() => new(_cardHolder.GlobalPosition, CardSize);
+    /// <summary>Global rectangle of the card at rest in its slot (top-left at the tucked home position).</summary>
+    public Rect2 CardRect() => new(_cardClip.GlobalPosition + CardHomeLocal, CardSize);
 
-    public void SetData(CardDef? def, EnhancementType? enhancement, int charges, System.Action<CardView>? onHover, System.Action<CardView>? onUnhover)
+    public void SetHoverEnabled(bool enabled)
     {
-        bool cardChanged = (_def?.Id != def?.Id) || ((Card == null) != (def == null));
+        _hoverEnabled = enabled;
+        if (Card != null && GodotObject.IsInstanceValid(Card))
+            Card.HoverEffects = enabled && !_cardHidden;
+        if (!enabled)
+        {
+            _cardHovered = false;
+            SlideCard(false);
+        }
+    }
+
+    public void SetCardHiddenForDrag(bool hidden)
+    {
+        _cardHidden = hidden;
+        if (Card == null || !GodotObject.IsInstanceValid(Card)) return;
+        _slideTween?.Kill();
+        _slideTween = null;
+        Card.Position = CardHomeLocal;
+        Card.Visible = !hidden;
+        if (hidden)
+        {
+            _cardHovered = false;
+            Card.HoverEffects = false;
+        }
+        else
+        {
+            Card.HoverEffects = _hoverEnabled;
+        }
+    }
+
+    /// <summary>Marks the next card placed in this slot to enter from above the bay.</summary>
+    public void PrepareInsertSlide()
+    {
+        _pendingInsert = true;
+    }
+
+    public async Task PlayInsertSlideAsync(double duration)
+    {
+        _pendingInsert = false;
+        if (Card == null || !GodotObject.IsInstanceValid(Card)) return;
+        _slideTween?.Kill();
+        Vector2 start = CardHomeLocal - new Vector2(0f, (float)Anim.SlotInsertDrop);
+        Card.Position = start;
+        Card.Visible = true;
+        Card.HoverEffects = false;
+        _slideTween = Card.CreateTween();
+        _slideTween.TweenProperty(Card, "position", CardHomeLocal, duration).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        await ToSignal(_slideTween, Tween.SignalName.Finished);
+        _slideTween = null;
+    }
+
+    private void SlideCard(bool hovered)
+    {
+        if (Card == null || !GodotObject.IsInstanceValid(Card) || _cardHidden) return;
+        if (!_hoverEnabled && hovered) return;
+        Vector2 target = CardHomeLocal - new Vector2(0f, hovered ? (float)Anim.SlotHoverSlide : 0f);
+        if (Card.Position.DistanceTo(target) < 0.5f) return;
+        _slideTween?.Kill();
+        _slideTween = Card.CreateTween();
+        _slideTween.TweenProperty(Card, "position", target, Anim.SlotHoverTime).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+    }
+
+    public void SetData(int? uid, CardDef? def, EnhancementType? enhancement, int charges, System.Action<CardView>? onHover, System.Action<CardView>? onUnhover)
+    {
+        _onHover = onHover;
+        _onUnhover = onUnhover;
+        bool cardChanged = (_uid != uid) || ((Card == null) != (def == null));
+        _uid = uid;
         _def = def;
         _enhancement = enhancement;
         _charges = charges;
 
         if (cardChanged)
         {
+            _slideTween?.Kill();
+            _slideTween = null;
+            _cardHidden = false;
             if (Card != null)
             {
                 Card.QueueFree();
                 Card = null;
             }
+            _cardHovered = false;
             if (def != null)
             {
-                var view = new CardView { MouseFilter = MouseFilterEnum.Stop };
-                _cardHolder.AddChild(view);
-                view.Setup(def, _text, compact: true);
-                view.Size = CardSize;
-                view.Hovered += v => onHover?.Invoke(v);
-                view.Unhovered += v => onUnhover?.Invoke(v);
+                var view = new CardView();
+                _cardClip.AddChild(view);
+                view.Setup(def, _text, compact: false, faceScale: (float)Anim.SlotCardScale);
+                view.PivotOffset = view.Size * 0.5f;
+                view.HoverLift = 0f;
+                view.HoverEffects = _hoverEnabled && !_cardHidden;
+                view.Hovered += v =>
+                {
+                    _cardHovered = true;
+                    if (_hoverEnabled && !_cardHidden) SlideCard(true);
+                    _onHover?.Invoke(v);
+                };
+                view.Unhovered += v =>
+                {
+                    _cardHovered = false;
+                    SlideCard(false);
+                    _onUnhover?.Invoke(v);
+                };
+                view.GuiInput += ev =>
+                {
+                    if (ev is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left && mb.Pressed)
+                    {
+                        CardPressed?.Invoke(this, view);
+                        view.AcceptEvent();
+                    }
+                };
                 Card = view;
             }
         }
+
+        if (Card != null && GodotObject.IsInstanceValid(Card))
+        {
+            Card.Visible = !_cardHidden;
+            Card.Scale = Vector2.One;
+            Card.Rotation = 0f;
+            Card.Modulate = Colors.White;
+            Card.HoverEffects = _hoverEnabled && !_cardHidden;
+            Card.Position = _pendingInsert
+                ? CardHomeLocal - new Vector2(0f, (float)Anim.SlotInsertDrop)
+                : CardHomeLocal;
+        }
+        _pendingInsert = false;
 
         if (enhancement != null)
         {
@@ -144,23 +297,46 @@ public partial class SlotView : Control
         QueueRedraw();
     }
 
+    private void SetDragGlowValue(float value)
+    {
+        _dragGlowAmount = value;
+        QueueRedraw();
+    }
+
+    private static Color WithAlpha(Color color, float alpha) => new(color.R, color.G, color.B, alpha);
+
     public override void _Draw()
     {
-        var full = new Rect2(0, 0, Size.X, Size.Y);
-        DrawRect(full, new Color("#101622"));
+        var bay = BayRect;
+
+        // Drag glow sits around and inside the card-shaped bay.
+        float drag = _dragGlowAmount;
+        float drop = _dropHighlight ? 1f : 0f;
+        if (drag > 0.001f || drop > 0.001f)
+        {
+            float glow = Mathf.Max(drag * 0.85f, drop);
+            DrawRect(bay.Grow(2f), WithAlpha(Anim.SlotGlowColor, Anim.SlotGlowOuterAlpha * glow), false, 6f);
+            DrawRect(bay.Grow(1f), WithAlpha(Anim.SlotDropColor, Anim.SlotGlowInnerAlpha * glow), false, 3f);
+            DrawRect(bay, WithAlpha(Anim.SlotDropColor, (Anim.SlotGlowFillAlpha + (Anim.SlotDropFillAlpha - Anim.SlotGlowFillAlpha) * drop) * glow));
+        }
+
+        DrawRect(bay, Anim.SlotBayColor);
+        DrawRect(new Rect2(bay.Position.X + 1f, bay.Position.Y + 1f, bay.Size.X - 2f, 5f), new Color(0.02f, 0.03f, 0.05f, 0.55f));
+
         if (_glow > 0.001f)
         {
-            DrawRect(full.Grow(-1f), new Color(_glowColor, _glow * 0.20f));
-            DrawRect(full.Grow(1.5f), new Color(_glowColor, _glow * 0.85f), false, 2f + 3f * _glow);
+            DrawRect(bay, WithAlpha(_glowColor, _glow * Anim.SlotPulseFillAlpha));
+            DrawRect(bay.Grow(1f), WithAlpha(_glowColor, _glow * Anim.SlotPulseBorderAlpha), false, 2f + 2f * _glow);
         }
-        DrawRect(full, _dropHighlight ? new Color("#e0b341") : new Color("#2c3a52"), false, _dropHighlight ? 2.5f : 1f);
+
+        Color border = _dropHighlight ? Anim.SlotDropColor : Anim.SlotBorderColor;
+        DrawRect(bay, border, false, _dropHighlight ? 2.5f : 1f);
+
         if (_def == null && _text != null)
         {
             var font = ThemeDB.FallbackFont;
-            var inner = new Rect2(4, 14, Size.X - 8, 86);
-            DrawRect(inner, new Color("#0c111a"));
-            DrawRect(inner, new Color("#243044"), false, 1f);
-            DrawString(font, new Vector2(4, 62), _loc.T("ui.empty_slot"), HorizontalAlignment.Center, Size.X - 8, 12, new Color("#67758a"));
+            DrawString(font, new Vector2(bay.Position.X, bay.Position.Y + bay.Size.Y * 0.5f + 4f),
+                _loc.T("ui.empty_slot"), HorizontalAlignment.Center, bay.Size.X, 10, Anim.SlotEmptyTextColor);
         }
     }
 }

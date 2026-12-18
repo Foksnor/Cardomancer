@@ -1,3 +1,5 @@
+using Godot;
+
 namespace Cardomancer.Game;
 
 /// <summary>
@@ -20,6 +22,25 @@ public static class Anim
     public const double SlotLiftOut = 0.30;   // Hold while the card starts firing.
     public const double SlotLiftReturn = 0.14;
     public const double SlotPulse = 0.42;
+    public const float SlotCardScale = 0.78f; // Card face scale in a slot. Keeps the hand card shape.
+    public const float SlotTuck = 10f;        // Card top offset in the slot bay. The bay lip clips the card bottom.
+    public const float SlotInsertDrop = 24f;  // Card starts this far above its slot, then slides in.
+    public const double SlotSlideIn = 0.16;   // Vertical slide down into the slot.
+    public const double SlotReturn = 0.18;    // Ghost card flies back to its slot on cancel.
+    public const double SlotHoverTime = 0.12; // Slotted card slides out and in on hover.
+    public const float SlotHoverSlide = 8f;   // Pixels the slotted card slides up on hover.
+    public const double SlotGlowTime = 0.12;  // Slot glow fades in and out while dragging.
+    public static readonly Color SlotBayColor = new("#0c111a");
+    public static readonly Color SlotBorderColor = new("#2c3a52");
+    public static readonly Color SlotEmptyTextColor = new("#67758a");
+    public static readonly Color SlotGlowColor = new("#e0b341");
+    public static readonly Color SlotDropColor = new("#f4d27a");
+    public const float SlotGlowOuterAlpha = 0.22f;
+    public const float SlotGlowInnerAlpha = 0.55f;
+    public const float SlotGlowFillAlpha = 0.08f;
+    public const float SlotDropFillAlpha = 0.16f;
+    public const float SlotPulseFillAlpha = 0.20f;
+    public const float SlotPulseBorderAlpha = 0.90f;
 
     // Actors.
     public const double HealFlash = 0.30;
@@ -54,4 +75,15 @@ public static class Anim
     public const float DragHoldOffsetX = 54f; // Card center lines up with the mouse.
     public const float DragHoldOffsetY = 122f; // Card floats above the mouse, like held in hand.
     public const double DragReorderEdge = 0.25; // Reorder triggers at 25% of a card's width from each side.
+    public const double DragPickupRate = 18.0; // How fast a picked-up slot card grows to hand-drag size.
+
+    // Card hover highlight, lift, and slot glow.
+    public const double CardHoverTime = 0.12;       // Border highlight and small hand lift in and out.
+    public const float CardHoverLift = 8f;          // Hand (and pile) card lifts up by this many pixels on hover.
+    public const float CardHoverBorderWidth = 2.5f;
+    public const float CardHoverHaloWidth = 6f;
+    public const float CardHoverHaloAlpha = 0.30f;
+    public const float CardHoverInnerAlpha = 0.65f;
+    public static readonly Color CardHoverColor = new("#f4d27a");
+    public static readonly Color CardHoverInnerColor = new("#fff3c9");
 }
