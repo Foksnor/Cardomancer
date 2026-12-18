@@ -259,6 +259,7 @@ public partial class TooltipText : Control
         public string Text = "";
         public RunStyle Style;
         public float Width;
+        public float BadgeBodyWidth;
     }
 
     private sealed class Word
@@ -273,6 +274,7 @@ public partial class TooltipText : Control
     }
 
     private const float BadgePadX = 2f;
+    private const float BadgeInnerPadX = 4f;
 
     private readonly List<Word?> _items = new();
     private readonly List<Line> _lines = new();
@@ -285,6 +287,7 @@ public partial class TooltipText : Control
     private float _badgeDiameter;
     private bool _boldKeywords;
     private Color _color = Colors.White;
+    private StyleBoxFlat? _badgeStyle;
 
     public void Configure(string text, float wrapWidth, int fontSize, Color color, bool boldKeywords, Font bodyFont, Font boldFont)
     {
@@ -295,6 +298,21 @@ public partial class TooltipText : Control
         _font = bodyFont;
         _boldFont = boldFont;
         _badgeDiameter = Mathf.Ceil(fontSize * 1.20f);
+        int badgeRadius = (int)Mathf.Round(_badgeDiameter * 0.5f);
+        _badgeStyle = new StyleBoxFlat
+        {
+            BgColor = TooltipStyle.BadgeFill,
+            BorderColor = new Color(0f, 0f, 0f, 0.55f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = badgeRadius,
+            CornerRadiusTopRight = badgeRadius,
+            CornerRadiusBottomLeft = badgeRadius,
+            CornerRadiusBottomRight = badgeRadius,
+            AntiAliasing = true
+        };
         _lineHeight = Mathf.Ceil(Mathf.Max(fontSize * 1.42f, _badgeDiameter + 3f));
         _spaceWidth = Mathf.Max(3f, Mathf.Ceil(_font.GetStringSize(" ", HorizontalAlignment.Left, -1, fontSize).X));
         Parse(text);
@@ -333,11 +351,17 @@ public partial class TooltipText : Control
                 int start = i;
                 while (i < token.Length && char.IsDigit(token[i])) i++;
                 string digits = token[start..i];
+                float digitWidth = _boldFont.GetStringSize(digits, HorizontalAlignment.Left, -1, _fontSize).X;
+                // One digit stays a circle; two or more digits grow into a pill with the same height.
+                float badgeBody = digits.Length <= 1
+                    ? _badgeDiameter
+                    : Mathf.Max(_badgeDiameter, Mathf.Ceil(digitWidth) + BadgeInnerPadX * 2f);
                 word.Runs.Add(new Run
                 {
                     Text = digits,
                     Style = RunStyle.Badge,
-                    Width = _badgeDiameter + BadgePadX * 2f
+                    Width = badgeBody + BadgePadX * 2f,
+                    BadgeBodyWidth = badgeBody
                 });
             }
             else if (char.IsLetter(ch))
@@ -422,9 +446,9 @@ public partial class TooltipText : Control
                     if (run.Style == RunStyle.Badge)
                     {
                         float cx = x + run.Width * 0.5f;
-                        float r = _badgeDiameter * 0.5f;
-                        DrawCircle(new Vector2(cx, centerY), r, TooltipStyle.BadgeFill, true, -1f, true);
-                        DrawArc(new Vector2(cx, centerY), r, 0f, Mathf.Tau, 28, new Color(0f, 0f, 0f, 0.55f), 1f, true);
+                        float pillW = run.BadgeBodyWidth > 0f ? run.BadgeBodyWidth : _badgeDiameter;
+                        if (_badgeStyle != null)
+                            DrawStyleBox(_badgeStyle, new Rect2(x + BadgePadX, centerY - _badgeDiameter * 0.5f, pillW, _badgeDiameter));
                         float digitWidth = _boldFont.GetStringSize(run.Text, HorizontalAlignment.Left, -1, _fontSize).X;
                         float digitBaseline = centerY + (boldAscent - boldDescent) * 0.5f - 0.5f;
                         DrawString(_boldFont, new Vector2(cx - digitWidth * 0.5f, digitBaseline), run.Text, HorizontalAlignment.Left, -1, _fontSize, TooltipStyle.BadgeDigit);
