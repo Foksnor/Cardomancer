@@ -113,12 +113,40 @@ public sealed class CardText
     }
 
     /// <summary>Reminder entries for the side tooltip. Sigils start with the sigil/slot text, then the glossary lines.</summary>
+    public List<(string Term, string Text)> ReminderEntries(CardDef def)
+    {
+        var entries = new List<(string Term, string Text)>();
+        if (IsSigil(def)) entries.Add(("sigil", Loc.T("ui.tooltip_sigil_slot")));
+        foreach (var term in GlossaryTerms(def))
+            entries.Add((term, Loc.T("glossary." + term)));
+        return entries;
+    }
+
     public List<string> ReminderLines(CardDef def)
     {
         var lines = new List<string>();
-        if (IsSigil(def)) lines.Add(Loc.T("ui.tooltip_sigil_slot"));
-        lines.AddRange(GlossaryLines(def));
+        foreach (var entry in ReminderEntries(def)) lines.Add(entry.Text);
         return lines;
+    }
+
+    /// <summary>Icon name for a reminder term, or null when that reminder entry stays text only. Icons live in assets/icons/.</summary>
+    public static string? ReminderIcon(string term)
+    {
+        return term switch
+        {
+            "damage" => "damage",
+            "heal" => "heal",
+            "move" => "move",
+            "draw" => "draw",
+            "discard" => "discard",
+            "corpse" => "corpse",
+            "fire" => "fire",
+            "shock" => "shock",
+            "retrigger" => "retrigger",
+            "cleave" => "cleave",
+            "sigil" => "enhance",
+            _ => null
+        };
     }
 
     /// <summary>Short summary used on card faces, for example "Deal 6 damage".</summary>

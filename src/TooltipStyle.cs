@@ -11,7 +11,11 @@ public static class TooltipStyle
     // Panel.
     public const float PanelWidth = 384f;
     public const float ContentWidth = 340f;
-    public const float ExtraContentWidth = 164f;
+    public const float ExtraContentWidth = 200f;
+    public const float ReminderIconTileSize = 18f;
+    public const float ReminderIconGap = 6f;
+    public const float ReminderIconGlyphInset = 3f;
+    public const float ReminderTextWidth = ExtraContentWidth - ReminderIconTileSize - ReminderIconGap;
     public const float ReminderDividerHeight = 9f;
     public const float ReminderDividerThickness = 1f;
     public static readonly Color ReminderDividerColor = new(0.64f, 0.68f, 0.73f, 0.35f);
@@ -148,6 +152,24 @@ public static class TooltipStyle
     }
 
     /// <summary>Words drawn in bold inside banner text. White text stays white; only the weight changes.</summary>
+    /// <summary>Tile color for a reminder entry icon. Uses the same tile colors as the effect banners.</summary>
+    public static Color ReminderIconTileColor(string term)
+    {
+        return term switch
+        {
+            "damage" or "cleave" => BannerIconTileColor(StepType.Damage, null),
+            "heal" => BannerIconTileColor(StepType.Heal, null),
+            "move" => BannerIconTileColor(StepType.Move, null),
+            "draw" => BannerIconTileColor(StepType.Draw, null),
+            "discard" => BannerIconTileColor(StepType.Discard, null),
+            "corpse" => BannerIconTileColor(StepType.CorpseXp, null),
+            "fire" => BannerIconTileColor(StepType.EnhanceSlot, EnhancementType.Fire),
+            "shock" => BannerIconTileColor(StepType.EnhanceSlot, EnhancementType.Shock),
+            "retrigger" => BannerIconTileColor(StepType.EnhanceSlot, EnhancementType.Retrigger),
+            _ => TileFallback
+        };
+    }
+
     public static readonly HashSet<string> Keywords = new(StringComparer.OrdinalIgnoreCase)
     {
         "fire", "shock", "retrigger", "discard", "burn", "draw", "move", "heal", "damage",
@@ -239,11 +261,13 @@ public partial class BannerIcon : Control
 {
     private Texture2D? _icon;
     private Color _tileColor = Colors.Gray;
+    private float _glyphInset = TooltipStyle.BannerIconGlyphInset;
 
-    public void Setup(Texture2D icon, Color tileColor)
+    public void Setup(Texture2D icon, Color tileColor, float glyphInset = TooltipStyle.BannerIconGlyphInset)
     {
         _icon = icon;
         _tileColor = tileColor;
+        _glyphInset = glyphInset;
         QueueRedraw();
     }
 
@@ -261,7 +285,7 @@ public partial class BannerIcon : Control
         };
         DrawStyleBox(style, rect);
         if (_icon != null)
-            DrawTextureRect(_icon, rect.Grow(-TooltipStyle.BannerIconGlyphInset), false, TooltipStyle.BannerGlyphColor);
+            DrawTextureRect(_icon, rect.Grow(-_glyphInset), false, TooltipStyle.BannerGlyphColor);
     }
 }
 

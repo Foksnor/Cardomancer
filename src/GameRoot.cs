@@ -2499,7 +2499,7 @@ public partial class GameRoot : Control
         _tooltip.Size = size;
 
         // Side panel: one reminder entry per glossary item, with dividers between entries.
-        var reminders = _cardText.ReminderLines(def);
+        var reminders = _cardText.ReminderEntries(def);
         if (reminders.Count > 0)
         {
             ClearChildren(_tooltipExtraBox);
@@ -2513,10 +2513,32 @@ public partial class GameRoot : Control
                         CustomMinimumSize = new Vector2(TooltipStyle.ExtraContentWidth, TooltipStyle.ReminderDividerHeight)
                     });
                 }
-                var entry = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
-                _tooltipExtraBox.AddChild(entry);
-                entry.Configure(reminders[i], TooltipStyle.ExtraContentWidth, TooltipStyle.BannerFontSize,
-                    TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+                string? iconName = CardText.ReminderIcon(reminders[i].Term);
+                if (iconName == null)
+                {
+                    var entry = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
+                    _tooltipExtraBox.AddChild(entry);
+                    entry.Configure(reminders[i].Text, TooltipStyle.ExtraContentWidth, TooltipStyle.BannerFontSize,
+                        TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+                }
+                else
+                {
+                    var row = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+                    row.AddThemeConstantOverride("separation", (int)TooltipStyle.ReminderIconGap);
+                    var icon = new BannerIcon
+                    {
+                        CustomMinimumSize = new Vector2(TooltipStyle.ReminderIconTileSize, TooltipStyle.ReminderIconTileSize),
+                        SizeFlagsVertical = SizeFlags.ShrinkBegin,
+                        MouseFilter = MouseFilterEnum.Ignore
+                    };
+                    icon.Setup(IconLibrary.Get(iconName), TooltipStyle.ReminderIconTileColor(reminders[i].Term), TooltipStyle.ReminderIconGlyphInset);
+                    row.AddChild(icon);
+                    var entry = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
+                    row.AddChild(entry);
+                    entry.Configure(reminders[i].Text, TooltipStyle.ReminderTextWidth, TooltipStyle.BannerFontSize,
+                        TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+                    _tooltipExtraBox.AddChild(row);
+                }
             }
             _tooltipExtra.Visible = true;
             _tooltipExtra.ResetSize();

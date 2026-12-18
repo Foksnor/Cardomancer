@@ -474,6 +474,44 @@ internal static class Program
         foreach (var id in new[] { "move_forward", "move_left", "move_right" })
             Eq(text.ReminderLines(_baseData.Card(id)).Count, 0, $"{id} has no reminder entries");
 
+        // Reminder entries map to keyword icons; entries without an icon stay text only.
+        Eq(CardText.ReminderIcon("damage"), "damage", "damage icon");
+        Eq(CardText.ReminderIcon("heal"), "heal", "heal icon");
+        Eq(CardText.ReminderIcon("move"), "move", "move icon");
+        Eq(CardText.ReminderIcon("draw"), "draw", "draw icon");
+        Eq(CardText.ReminderIcon("discard"), "discard", "discard icon");
+        Eq(CardText.ReminderIcon("corpse"), "corpse", "corpse icon");
+        Eq(CardText.ReminderIcon("fire"), "fire", "fire icon");
+        Eq(CardText.ReminderIcon("shock"), "shock", "shock icon");
+        Eq(CardText.ReminderIcon("retrigger"), "retrigger", "retrigger icon");
+        Eq(CardText.ReminderIcon("cleave"), "cleave", "cleave icon");
+        Eq(CardText.ReminderIcon("sigil"), "enhance", "sigil icon");
+        Assert(CardText.ReminderIcon("slot") == null, "slot stays text only");
+        Assert(CardText.ReminderIcon("burn") == null, "burn stays text only");
+        var strikeEntries = text.ReminderEntries(_baseData.Card("strike"));
+        Eq(strikeEntries.Count, 1, "strike entry count");
+        Eq(strikeEntries[0].Term, "damage", "strike entry term");
+        Eq(CardText.ReminderIcon(strikeEntries[0].Term), "damage", "strike entry icon");
+        foreach (var (id, term, icon) in new[] { ("flame_sigil", "fire", "fire"), ("shock_sigil", "shock", "shock"), ("echo_sigil", "retrigger", "retrigger") })
+        {
+            var entries = text.ReminderEntries(_baseData.Card(id));
+            Eq(entries[0].Term, "sigil", $"{id} first entry term");
+            Eq(CardText.ReminderIcon(entries[0].Term), "enhance", $"{id} sigil icon");
+            Eq(entries[1].Term, term, $"{id} second entry term");
+            Eq(CardText.ReminderIcon(entries[1].Term), icon, $"{id} enhancement icon");
+        }
+        var firebrandEntries = text.ReminderEntries(_baseData.Card("firebrand"));
+        Assert(firebrandEntries.Any(e => e.Term == "slot" && CardText.ReminderIcon(e.Term) == null), "firebrand slot entry is text only");
+        Assert(firebrandEntries.Any(e => e.Term == "damage" && CardText.ReminderIcon(e.Term) == "damage"), "firebrand damage icon");
+        Assert(firebrandEntries.Any(e => e.Term == "fire" && CardText.ReminderIcon(e.Term) == "fire"), "firebrand fire icon");
+        foreach (var card in _baseData.CardsFile.Cards)
+            foreach (var entry in text.ReminderEntries(card))
+            {
+                string? iconName = CardText.ReminderIcon(entry.Term);
+                if (iconName == null) continue;
+                Assert(File.Exists(Path.Combine(_root, "assets", "icons", iconName + ".svg")), $"Icon file missing for reminder '{entry.Term}': {iconName}.svg");
+            }
+
         // TooltipStyle.Keywords contains every reminder keyword.
         var reminderKeywords = new[] { "sigil", "damage", "heal", "move", "draw", "discard", "burn", "slot", "fire", "shock", "retrigger", "cleave", "corpse" };
         var keywords = ReadTooltipKeywords();
