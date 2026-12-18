@@ -20,6 +20,7 @@ internal static class Program
             File.ReadAllText(Path.Combine(_root, "data", "cards.json")));
 
         Run("data and localization", DataAndLocalization);
+        Run("plural forms in tooltip text", PluralForms);
         Run("new game setup", NewGameSetup);
         Run("draw rules and reshuffle", DrawRules);
         Run("draw effects wait for next turn", DrawEffectWaits);
@@ -206,6 +207,28 @@ internal static class Program
         // All event keys used by the engine must exist.
         foreach (var key in new[] { "event.turn_start", "event.draw", "event.reshuffle", "event.discard_hand", "event.play_card", "event.damage", "event.heal", "event.move", "event.pending_draw", "event.discard_card", "event.enhance", "event.corpse_xp", "event.corpse_destroyed", "event.fire_bonus", "event.shock", "event.retrigger", "event.act", "event.place", "event.death", "event.player_down", "event.enemy_phase", "event.win", "event.lost" })
             Assert(_loc.Has(key), $"Missing event key {key}");
+    }
+
+    private static void PluralForms()
+    {
+        var loc = Loc.FromJson("{\"test.steps\":\"Move {0:step|steps}.\",\"test.charges\":\"Add {1:charge|charges} of {0} to this slot.\"}");
+        Eq(loc.T("test.steps", 1), "Move 1 step.", "singular for 1");
+        Eq(loc.T("test.steps", 0), "Move 0 steps.", "plural for 0");
+        Eq(loc.T("test.steps", 2), "Move 2 steps.", "plural for 2");
+        Eq(loc.T("test.steps", 10), "Move 10 steps.", "plural for 10");
+        Eq(loc.T("test.steps", "1"), "Move 1 step.", "singular for string 1");
+        Eq(loc.T("test.steps", "12"), "Move 12 steps.", "plural for string 12");
+        Eq(loc.T("test.charges", "Fire", 1), "Add 1 charge of Fire to this slot.", "other placeholder kept with singular");
+        Eq(loc.T("test.charges", "Fire", 3), "Add 3 charges of Fire to this slot.", "other placeholder kept with plural");
+        Eq(Loc.FillPlurals("{0:tile|tiles}", 1), "1 tile", "helper singular");
+        Eq(Loc.FillPlurals("{0:tile|tiles}", 10), "10 tiles", "helper plural");
+        var text = new CardText(_baseData, _loc);
+        Eq(text.StepText(Step(StepType.Move, 1)), "Move 1 cell toward the target.", "real move 1");
+        Eq(text.StepText(Step(StepType.Move, 2)), "Move 2 cells toward the target.", "real move 2");
+        Eq(text.StepText(Step(StepType.EnhanceSlot, 1, EnhancementType.Fire)), "Add 1 charge of Fire to this slot.", "real enhance 1");
+        foreach (var (key, value) in _loc.Texts)
+            if (key.StartsWith("step.") || key.StartsWith("target.") || key.StartsWith("glossary."))
+                Assert(!value.Contains("(s)"), $"Tooltip string {key} still uses (s)");
     }
 
     private static void NewGameSetup()

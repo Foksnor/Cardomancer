@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -140,11 +141,92 @@ public sealed class Loc
         if (args.Length == 0) return fmt;
         try
         {
-            return string.Format(CultureInfo.InvariantCulture, fmt, args);
+            string expanded = FillPlurals(fmt, args);
+            return string.Format(CultureInfo.InvariantCulture, expanded, args);
         }
         catch (FormatException)
         {
             return fmt;
+        }
+    }
+
+    /// <summary>
+    /// Expands plural placeholders in a translated string. Write "{0:step|steps}" to print argument 0
+    /// and its noun: "1 step" when the value is 1, and "0 steps", "2 steps", "10 steps" for any
+    /// other value. Give the singular form first and the plural form second, separated by "|".
+    /// The number is part of the output, so tooltip badges still wrap it. Loc.T applies this
+    /// automatically to every translated string, including strings with other placeholders.
+    /// </summary>
+    public static string FillPlurals(string template, params object?[] args)
+    {
+        if (string.IsNullOrEmpty(template) || args.Length == 0) return template;
+        var sb = new StringBuilder(template.Length + 16);
+        int i = 0;
+        while (i < template.Length)
+        {
+            char ch = template[i];
+            if (ch == '{' && i + 1 < template.Length && template[i + 1] == '{')
+            {
+                sb.Append("{{");
+                i += 2;
+                continue;
+            }
+            if (ch == '{')
+            {
+                int digitsEnd = i + 1;
+                while (digitsEnd < template.Length && char.IsDigit(template[digitsEnd])) digitsEnd++;
+                if (digitsEnd > i + 1 && digitsEnd < template.Length && template[digitsEnd] == ':')
+                {
+                    int close = template.IndexOf('}', digitsEnd + 1);
+                    if (close > digitsEnd)
+                    {
+                        string spec = template[(digitsEnd + 1)..close];
+                        int bar = spec.IndexOf('|');
+                        if (bar >= 0 && int.TryParse(template[(i + 1)..digitsEnd], out int index) && index >= 0 && index < args.Length)
+                        {
+                            object? value = args[index];
+                            bool singular = TryGetWholeNumber(value, out long number) && number == 1;
+                            string noun = singular ? spec[..bar] : spec[(bar + 1)..];
+                            sb.Append(Convert.ToString(value, CultureInfo.InvariantCulture) ?? "");
+                            if (noun.Length > 0) sb.Append(' ').Append(noun);
+                            i = close + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            sb.Append(ch);
+            i++;
+        }
+        return sb.ToString();
+    }
+
+    private static bool TryGetWholeNumber(object? value, out long number)
+    {
+        switch (value)
+        {
+            case int i: number = i; return true;
+            case long l: number = l; return true;
+            case short s: number = s; return true;
+            case uint ui: number = ui; return true;
+            case ulong ul when ul <= long.MaxValue: number = (long)ul; return true;
+            case string str:
+                return long.TryParse(str, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
+            default:
+                if (value != null)
+                {
+                    try
+                    {
+                        number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+                        return true;
+                    }
+                    catch
+                    {
+                        // Not a number; fall through to the plural form.
+                    }
+                }
+                number = 0;
+                return false;
         }
     }
 }
