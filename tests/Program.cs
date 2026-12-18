@@ -317,7 +317,21 @@ internal static class Program
         Eq(p.Slots[1].Enhancement, EnhancementType.Fire, "enhancement stays on empty slot");
         Eq(p.Slots[1].Charges, 2, "charges stay on empty slot");
 
+        // Sending a slotted card to the hand empties the slot and keeps the enhancement.
+        var outCard = NewCard(s, "strike");
+        p.Slots[2].Card = outCard;
+        p.Slots[2].Enhancement = EnhancementType.Shock;
+        p.Slots[2].Charges = 1;
+        int handBefore = p.Hand.Count;
+        Assert(engine.SendSlotCardToHand(s, 2), "send slot card to hand");
+        Assert(p.Slots[2].Card == null, "slot is empty after sending to hand");
+        Eq(p.Hand[^1].Uid, outCard.Uid, "slot card added to the end of the hand");
+        Eq(p.Hand.Count, handBefore + 1, "hand grows by one");
+        Eq(p.Slots[2].Enhancement, EnhancementType.Shock, "enhancement stays on slot after sending card to hand");
+        Assert(!engine.SendSlotCardToHand(s, 2), "cannot send from an empty slot");
+
         s.Phase = Phases.RoundComplete;
+        Assert(!engine.SendSlotCardToHand(s, 0), "cannot send to hand outside player phase");
         Assert(!engine.PlaceCardFromHand(s, 0, 0), "cannot place outside player phase");
     }
 

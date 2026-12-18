@@ -88,6 +88,15 @@ public partial class GameRoot : Control
     private float _dragScale = 1f;
     private SlotView? _hoverSlot;
 
+    // Input guards and watchdog state.
+    private string _lockReason = "";
+    private double _lockActivityAt;
+    private double _dragStartedAt;
+    private double _dragButtonUpSince = -1;
+    private double _lastBlockedDragLogAt = -10;
+    private int _guardTurn = -1;
+    private string _guardPhase = "";
+
     public override void _Ready()
     {
         _savePath = ProjectSettings.GlobalizePath("user://save.json");
@@ -475,7 +484,7 @@ public partial class GameRoot : Control
         HideOverlays();
         ClearLiftImmediate();
         _state = state;
-        LockInput(true);
+        LockInput(true, "deal");
         try
         {
             // Deal the opening hand from the draw pile, then show the real state.
@@ -508,6 +517,7 @@ public partial class GameRoot : Control
             var loaded = SaveSerializer.LoadFromFile(_savePath);
             _engine.StartNextTurnIfNeeded(loaded);
             _state = loaded;
+            LockInput(false);
             HideOverlays();
             Refresh();
             _statusLabel.Text = _loc.T("ui.resume_loaded");
@@ -543,10 +553,20 @@ public partial class GameRoot : Control
         }
     }
 
-    private void LockInput(bool locked)
+    private void LockInput(bool locked, string reason = "")
     {
         _inputLocked = locked;
-        if (locked) HideTooltip();
+        if (locked)
+        {
+            _lockReason = reason;
+            _lockActivityAt = Now;
+            HideTooltip();
+        }
+        else
+        {
+            _lockReason = "";
+            _lockActivityAt = 0;
+        }
         SetCardHoverEnabled(!locked);
         if (_endTurnBtn == null) return;
         if (_state == null)
@@ -573,14 +593,19 @@ public partial class GameRoot : Control
     {
         if (_state == null || _state.Phase != Phases.Player || _inputLocked || _dragging) return;
         HideTooltip();
-        LockInput(true);
+        LockInput(true, "end_turn");
+        bool completed = false;
+        bool roundComplete = false;
+        int completedTurn = 0;
+        bool showReward = false;
+        bool showLost = false;
         try
         {
             var start = SaveSerializer.Clone(_state);
             List<AnimFrame> turnFrames = Record(() => _engine.EndTurn(_state));
 
-            bool roundComplete = _state.Phase == Phases.RoundComplete;
-            int completedTurn = _state.Turn;
+            roundComplete = _state.Phase == Phases.RoundComplete;
+            completedTurn = _state.Turn;
             List<AnimFrame> drawFrames = new();
             if (roundComplete)
             {
@@ -596,30 +621,34 @@ public partial class GameRoot : Control
             await PlayTimelineAsync(start, turnFrames, preview: false);
             if (drawFrames.Count > 0)
                 await PlayDrawFramesAsync(drawFrames, preview: false);
-            ClearLiftImmediate();
-            LockInput(false);
-            Refresh();
 
-            if (roundComplete)
-            {
-                _statusLabel.Text = _loc.T("ui.round_resolved", completedTurn.ToString());
-            }
-            else if (_state.Phase == Phases.Won)
-            {
-                ShowRewardOverlay();
-            }
-            else if (_state.Phase == Phases.Lost)
-            {
-                ShowResultOverlay(cleared: false);
-            }
+            if (!roundComplete && _state.Phase == Phases.Won) showReward = true;
+            else if (!roundComplete && _state.Phase == Phases.Lost) showLost = true;
+            completed = true;
         }
         catch (System.Exception ex)
         {
             GD.PushError("Turn animation failed: " + ex);
+        }
+        finally
+        {
             _engine.EventObserver = null;
             ClearLiftImmediate();
             LockInput(false);
             Refresh();
+        }
+        if (!completed) return;
+        if (roundComplete)
+        {
+            _statusLabel.Text = _loc.T("ui.round_resolved", completedTurn.ToString());
+        }
+        else if (showReward)
+        {
+            ShowRewardOverlay();
+        }
+        else if (showLost)
+        {
+            ShowResultOverlay(cleared: false);
         }
     }
 
@@ -627,7 +656,8 @@ public partial class GameRoot : Control
     {
         if (_state == null || _state.Phase != Phases.Player || _inputLocked || _dragging) return;
         HideTooltip();
-        LockInput(true);
+        LockInput(true, "preview");
+        bool completed = false;
         try
         {
             var start = SaveSerializer.Clone(_state);
@@ -639,19 +669,20 @@ public partial class GameRoot : Control
             await PlayTimelineAsync(start, turnFrames, preview: true);
             if (drawFrames.Count > 0)
                 await PlayDrawFramesAsync(drawFrames, preview: true);
-            ClearLiftImmediate();
-            LockInput(false);
-            Refresh();
-            _statusLabel.Text = _loc.T("ui.preview_done");
+            completed = true;
         }
         catch (System.Exception ex)
         {
             GD.PushError("Preview animation failed: " + ex);
+        }
+        finally
+        {
             _engine.EventObserver = null;
             ClearLiftImmediate();
             LockInput(false);
             Refresh();
         }
+        if (completed) _statusLabel.Text = _loc.T("ui.preview_done");
     }
 
     private List<AnimFrame> Record(Action action)
@@ -1083,7 +1114,7 @@ public partial class GameRoot : Control
             view.Rotation = Mathf.Lerp(startRotation, endRotation, t);
             view.Modulate = new Color(1, 1, 1, Mathf.Lerp(startAlpha, endAlpha, t));
         }), 0f, 1f, flyTime);
-        await ToSignal(tween, Tween.SignalName.Finished);
+        await WaitTweenAsync(tween);
     }
 
     /// <summary>Cards leaving the player's hand fly to the discard pile one by one.</summary>
@@ -1341,9 +1372,22 @@ public partial class GameRoot : Control
         return state.Corpses.FirstOrDefault(c => c.Hp > 0 && _loc.T(c.NameKey) == localizedName);
     }
 
+    private static double Now => Time.GetTicksMsec() / 1000.0;
+
+    private void TouchActivity()
+    {
+        _lockActivityAt = Now;
+    }
+
     private async Task WaitSeconds(double seconds)
     {
         if (seconds <= 0) return;
+        await ToSignal(GetTree().CreateTimer(seconds), SceneTreeTimer.SignalName.Timeout);
+        TouchActivity();
+    }
+
+    private async Task WaitTweenTimeoutAsync(double seconds)
+    {
         await ToSignal(GetTree().CreateTimer(seconds), SceneTreeTimer.SignalName.Timeout);
     }
 
@@ -1391,7 +1435,7 @@ public partial class GameRoot : Control
         tween.TweenProperty(lift, "position", _liftHome, Anim.SlotLiftReturn).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.In);
         tween.TweenProperty(lift, "scale", Vector2.One, Anim.SlotLiftReturn);
         tween.TweenProperty(lift, "modulate", new Color(1, 1, 1, 0f), Anim.SlotLiftReturn);
-        await ToSignal(tween, Tween.SignalName.Finished);
+        await WaitTweenAsync(tween);
         if (GodotObject.IsInstanceValid(lift)) lift.QueueFree();
     }
 
@@ -1435,7 +1479,19 @@ public partial class GameRoot : Control
     {
         if (ev is InputEventMouseButton mb && mb.ButtonIndex == MouseButton.Left && mb.Pressed)
         {
-            if (_state == null || _state.Phase != Phases.Player || _inputLocked || _dragging) return;
+            if (_dragging)
+            {
+                GD.PushWarning("[InputGuard] Press during an active drag; clearing the stale drag first.");
+                AbortDrag();
+            }
+            if (_inputLocked)
+            {
+                LogBlockedDrag("hand card");
+                if (Now - _lockActivityAt > Anim.LockWatchdog) ForceUnlockInput("drag input while locked");
+                if (_inputLocked) return;
+            }
+            if (_state == null || _state.Phase != Phases.Player) return;
+            if (!GodotObject.IsInstanceValid(card)) return;
             var player = _engine.Player(_state);
             if (player == null) return;
             int index = player.Hand.FindIndex(c => c.Uid == uid);
@@ -1447,7 +1503,19 @@ public partial class GameRoot : Control
 
     private void OnSlotCardPressed(SlotView slot, CardView card)
     {
-        if (_state == null || _state.Phase != Phases.Player || _inputLocked || _dragging) return;
+        if (_dragging)
+        {
+            GD.PushWarning("[InputGuard] Press during an active drag; clearing the stale drag first.");
+            AbortDrag();
+        }
+        if (_inputLocked)
+        {
+            LogBlockedDrag("slot card");
+            if (Now - _lockActivityAt > Anim.LockWatchdog) ForceUnlockInput("drag input while locked");
+            if (_inputLocked) return;
+        }
+        if (_state == null || _state.Phase != Phases.Player) return;
+        if (!GodotObject.IsInstanceValid(slot) || !GodotObject.IsInstanceValid(card)) return;
         var player = _engine.Player(_state);
         if (player == null) return;
         int slotIndex = slot.SlotIndex;
@@ -1464,7 +1532,7 @@ public partial class GameRoot : Control
         _dragHandIndex = handIndex;
         _dragSource = card;
         card.Visible = false;
-        BeginDrag(card.Def, card.Position, (float)Anim.DragLiftScale);
+        BeginDrag(card.Def, card.Position, (float)Anim.DragLiftScale, keepCardHover: false);
         int handCount = _engine.Player(_state!)?.Hand.Count ?? 1;
         _dragOverHand = IsOverHand(_mousePos);
         _dragInsert = Mathf.Clamp(handIndex, 0, Math.Max(0, handCount - 1));
@@ -1481,7 +1549,7 @@ public partial class GameRoot : Control
         _dragSource = card;
         slot.SetCardHiddenForDrag(true);
         Vector2 startCenter = card.GlobalPosition + card.Size * 0.5f;
-        BeginDrag(card.Def, startCenter - CardView.FullSize * 0.5f, (float)Anim.SlotCardScale);
+        BeginDrag(card.Def, startCenter - CardView.FullSize * 0.5f, (float)Anim.SlotCardScale, keepCardHover: true);
         _dragInsert = 0;
         _dragOverHand = false;
         UpdateDragInsertFromMouse();
@@ -1489,11 +1557,14 @@ public partial class GameRoot : Control
         UpdateSlotHover();
     }
 
-    private void BeginDrag(CardDef def, Vector2 ghostPosition, float startScale)
+    private void BeginDrag(CardDef def, Vector2 ghostPosition, float startScale, bool keepCardHover)
     {
         _dragging = true;
+        _dragStartedAt = Now;
+        _dragButtonUpSince = -1;
         HideTooltip();
-        SetCardHoverEnabled(false);
+        // A slotted-card drag keeps hover highlight and tooltips on the other cards.
+        SetCardHoverEnabled(keepCardHover);
         foreach (var s in _slotViews)
             if (s != null) s.DragGlow = true;
 
@@ -1531,7 +1602,6 @@ public partial class GameRoot : Control
         if (player == null) return;
         int n = player.Hand.Count;
         bool fromSlot = _dragFromSlot >= 0;
-        bool wasOver = _dragOverHand;
         bool over = IsOverHand(_mousePos) && (!fromSlot || n > 0);
         _dragOverHand = over;
 
@@ -1545,24 +1615,24 @@ public partial class GameRoot : Control
         {
             if (n == 0) { _dragInsert = 0; return; }
             if (!over) return;
-            int maxInsert = n;
-            int insert = (!wasOver || _dragInsert > maxInsert) ? 0 : Mathf.Clamp(_dragInsert, 0, maxInsert);
-            float spacing = HandSpacing(n + 1);
-            while (insert < maxInsert)
+            // The swap target is the hand card under the pointer. A slotted-card drag never
+            // reorders the hand or makes room, so the hand stays in its normal layout.
+            int hit = HandCardIndexAt(_mousePos, n);
+            if (hit >= 0)
             {
-                float nextCardX = HandLeft + (insert + 1) * spacing;
-                float leftThreshold = nextCardX + width * edge;
-                if (dragCenterX > leftThreshold) insert++;
-                else break;
+                _dragInsert = hit;
+                return;
             }
-            while (insert > 0)
+            int nearest = 0;
+            float bestDist = float.MaxValue;
+            float spacing = HandSpacing(n);
+            for (int i = 0; i < n; i++)
             {
-                float prevCardX = HandLeft + (insert - 1) * spacing;
-                float rightThreshold = prevCardX + width * (1f - edge);
-                if (dragCenterX < rightThreshold) insert--;
-                else break;
+                float cardCenterX = HandLeft + i * spacing + width * 0.5f;
+                float dist = Mathf.Abs(dragCenterX - cardCenterX);
+                if (dist < bestDist) { bestDist = dist; nearest = i; }
             }
-            _dragInsert = insert;
+            _dragInsert = nearest;
             return;
         }
 
@@ -1594,6 +1664,22 @@ public partial class GameRoot : Control
         _dragInsert = handInsert;
     }
 
+    private int HandCardIndexAt(Vector2 point, int handCount)
+    {
+        if (_state == null) return -1;
+        var player = _engine.Player(_state);
+        if (player == null) return -1;
+        int count = Mathf.Min(handCount, player.Hand.Count);
+        for (int i = count - 1; i >= 0; i--)
+        {
+            int uid = player.Hand[i].Uid;
+            if (!_handViews.TryGetValue(uid, out var view) || view == null || !GodotObject.IsInstanceValid(view) || !view.Visible) continue;
+            var rect = new Rect2(view.GlobalPosition, view.Size);
+            if (rect.HasPoint(point)) return i;
+        }
+        return -1;
+    }
+
     private void ApplyDragPreview()
     {
         if (_state == null) return;
@@ -1605,14 +1691,13 @@ public partial class GameRoot : Control
 
         if (_dragFromSlot >= 0)
         {
-            int spacingCount = over ? n + 1 : n;
+            // A slotted-card drag leaves the hand in place: no reordering and no make-room.
             for (int i = 0; i < n; i++)
             {
                 int uid = player.Hand[i].Uid;
                 if (!_handViews.TryGetValue(uid, out var view)) continue;
-                int targetIndex = over && i >= _dragInsert ? i + 1 : i;
                 view.Visible = true;
-                TweenHandView(uid, view, HandSlotPos(targetIndex, spacingCount));
+                TweenHandView(uid, view, HandSlotPos(i, n));
             }
             return;
         }
@@ -1681,6 +1766,7 @@ public partial class GameRoot : Control
         _dragHandIndex = -1;
         _dragFromSlot = -1;
         _dragOverHand = false;
+        _dragButtonUpSince = -1;
         _hoverSlot = null;
         foreach (var s in _slotViews)
         {
@@ -1727,7 +1813,7 @@ public partial class GameRoot : Control
                 tween.TweenProperty(ghost, "position", target, Anim.CardSettle).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
                 tween.TweenProperty(ghost, "rotation", 0f, Anim.CardSettle);
                 tween.TweenProperty(ghost, "scale", Vector2.One, Anim.CardSettle);
-                await ToSignal(tween, Tween.SignalName.Finished);
+                await WaitTweenAsync(tween);
                 if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
             }
         }
@@ -1761,7 +1847,18 @@ public partial class GameRoot : Control
 
     private async Task WaitTweenAsync(Tween tween)
     {
-        await ToSignal(tween, Tween.SignalName.Finished);
+        TouchActivity();
+        if (tween == null || !GodotObject.IsInstanceValid(tween)) return;
+        Task finished = AwaitTweenFinishedAsync(tween);
+        Task timeout = WaitTweenTimeoutAsync(Anim.AwaitSafetyTimeout);
+        Task done = await Task.WhenAny(finished, timeout);
+        if (done != finished) GD.PushWarning("[InputGuard] Tween wait timed out; continuing.");
+        TouchActivity();
+    }
+
+    private static async Task AwaitTweenFinishedAsync(Tween tween)
+    {
+        await tween.ToSignal(tween, Tween.SignalName.Finished);
     }
 
     private async Task FlyGhostToAsync(CardView ghost, Vector2 targetCenter, float endScale, float endRotation, double time)
@@ -1773,7 +1870,7 @@ public partial class GameRoot : Control
         tween.TweenProperty(ghost, "scale", Vector2.One * endScale, time).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
         tween.TweenProperty(ghost, "rotation", endRotation, time);
         tween.TweenProperty(ghost, "modulate", Colors.White, time);
-        await ToSignal(tween, Tween.SignalName.Finished);
+        await WaitTweenAsync(tween);
     }
 
     private void SyncSlotView(int index)
@@ -1796,32 +1893,21 @@ public partial class GameRoot : Control
         {
             if (ghost != null && GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
             sourceSlot?.SetCardHiddenForDrag(false);
-            SetCardHoverEnabled(true);
             Refresh();
             return;
         }
 
         var targetSlot = SlotAt(_mousePos);
-        bool moveToSlot = targetSlot != null && targetSlot.SlotIndex != sourceSlotIndex &&
-                          targetSlot.SlotIndex >= 0 && targetSlot.SlotIndex < player.Slots.Count &&
-                          player.Slots[targetSlot.SlotIndex].Card == null;
+        bool ownSlot = targetSlot != null && targetSlot.SlotIndex == sourceSlotIndex;
+        bool otherEmptySlot = targetSlot != null && targetSlot.SlotIndex != sourceSlotIndex &&
+                              targetSlot.SlotIndex >= 0 && targetSlot.SlotIndex < player.Slots.Count &&
+                              player.Slots[targetSlot.SlotIndex].Card == null;
         bool swapWithHand = targetSlot == null && overHand && player.Hand.Count > 0;
 
-        LockInput(true);
+        LockInput(true, "slot_drop");
         try
         {
-            if (!moveToSlot && !swapWithHand)
-            {
-                // Drop on its own slot or outside a valid place: slide back into the source slot.
-                Vector2 targetCenter = SlotInsertCenter(sourceSlot);
-                await FlyGhostToAsync(ghost, targetCenter, (float)Anim.SlotCardScale, 0f, Anim.SlotReturn);
-                if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
-                LayoutHandViews(state, skipUid: uid, animate: true);
-                sourceSlot.SetCardHiddenForDrag(false);
-                sourceSlot.PrepareInsertSlide();
-                await sourceSlot.PlayInsertSlideAsync(Anim.SlotSlideIn);
-            }
-            else if (moveToSlot)
+            if (otherEmptySlot)
             {
                 if (!_engine.MoveSlotCard(state, sourceSlotIndex, targetSlot!.SlotIndex))
                 {
@@ -1840,9 +1926,9 @@ public partial class GameRoot : Control
                     await targetSlot.PlayInsertSlideAsync(Anim.SlotSlideIn);
                 }
             }
-            else
+            else if (swapWithHand)
             {
-                // Swap with a hand card: slot card goes to that hand position, hand card goes into the slot.
+                // Swap with the hovered hand card: slot card goes to that hand spot, hand card goes into the slot.
                 int handIndex = Mathf.Clamp(insert, 0, player.Hand.Count - 1);
                 var handCard = player.Hand[handIndex];
                 int handCardUid = handCard.Uid;
@@ -1881,6 +1967,42 @@ public partial class GameRoot : Control
                     sourceSlot.PrepareInsertSlide();
                     SyncBoard(state, animate: false);
                     await sourceSlot.PlayInsertSlideAsync(Anim.SlotSlideIn);
+                }
+            }
+            else if (ownSlot || targetSlot != null)
+            {
+                // Dropped on its own slot or an occupied other slot: slide back into the source slot.
+                Vector2 targetCenter = SlotInsertCenter(sourceSlot);
+                await FlyGhostToAsync(ghost, targetCenter, (float)Anim.SlotCardScale, 0f, Anim.SlotReturn);
+                if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                LayoutHandViews(state, skipUid: uid, animate: true);
+                sourceSlot.SetCardHiddenForDrag(false);
+                sourceSlot.PrepareInsertSlide();
+                await sourceSlot.PlayInsertSlideAsync(Anim.SlotSlideIn);
+            }
+            else
+            {
+                // Dropped on the board or any other place outside the hand and slots: send the card to the hand.
+                if (!_engine.SendSlotCardToHand(state, sourceSlotIndex))
+                {
+                    if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                    sourceSlot.SetCardHiddenForDrag(false);
+                }
+                else
+                {
+                    int handIndex = player.Hand.Count - 1;
+                    LayoutHandViews(state, skipUid: uid, animate: true);
+                    Vector2 handTarget = HandSlotPos(handIndex, player.Hand.Count);
+                    var toHand = ghost.CreateTween();
+                    toHand.SetParallel(true);
+                    toHand.TweenProperty(ghost, "position", handTarget, Anim.SlotToHand).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                    toHand.TweenProperty(ghost, "scale", Vector2.One, Anim.SlotToHand).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+                    toHand.TweenProperty(ghost, "rotation", 0f, Anim.SlotToHand);
+                    toHand.TweenProperty(ghost, "modulate", Colors.White, Anim.SlotToHand);
+                    await WaitTweenAsync(toHand);
+                    if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                    sourceSlot.SetCardHiddenForDrag(false);
+                    SyncBoard(state, animate: false);
                 }
             }
         }
@@ -1967,6 +2089,7 @@ public partial class GameRoot : Control
 
     public override void _Process(double delta)
     {
+        UpdateInputGuards();
         if (!_dragging || _dragGhost == null) return;
         float dt = Mathf.Max((float)delta, 0.001f);
         Vector2 mouseDelta = _mousePos - _lastDragMouse;
@@ -2002,11 +2125,143 @@ public partial class GameRoot : Control
         if (@event is InputEventMouseButton mb)
         {
             _mousePos = mb.Position;
-            if (_dragging && mb.ButtonIndex == MouseButton.Left && !mb.Pressed)
+            if (mb.ButtonIndex == MouseButton.Left)
             {
-                FinishDrag();
-                AcceptEvent();
+                if (_dragging && !mb.Pressed)
+                {
+                    FinishDrag();
+                    AcceptEvent();
+                    return;
+                }
+                if (_dragging && mb.Pressed)
+                {
+                    // A new press means the release of the old drag never reached the game.
+                    GD.PushWarning("[InputGuard] New press during an active drag; clearing the stale drag.");
+                    AbortDrag();
+                    // Let the press continue so the clicked card can start a new drag.
+                }
             }
+        }
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == NotificationWMWindowFocusOut || what == NotificationApplicationFocusOut || what == NotificationWMMouseExit)
+        {
+            if (_dragging)
+            {
+                GD.PushWarning($"[InputGuard] Focus or mouse left the window during a drag (notification {what}); cancelling the drag.");
+                AbortDrag();
+            }
+        }
+    }
+
+    private void LogBlockedDrag(string source)
+    {
+        if (Now - _lastBlockedDragLogAt < 1.0) return;
+        _lastBlockedDragLogAt = Now;
+        GD.PushWarning($"[InputGuard] Drag from {source} ignored: inputLocked={_inputLocked} lockReason='{_lockReason}' dragging={_dragging} phase={_state?.Phase.ToString() ?? "none"}");
+    }
+
+    private void UpdateInputGuards()
+    {
+        double now = Now;
+        if (_dragging && (_dragGhost == null || !GodotObject.IsInstanceValid(_dragGhost)))
+        {
+            GD.PushWarning("[InputGuard] Drag ghost was missing; cancelling the stale drag.");
+            AbortDrag();
+            return;
+        }
+        if (_dragging)
+        {
+            bool down = Input.IsMouseButtonPressed(MouseButton.Left);
+            if (down) _dragButtonUpSince = -1;
+            else if (_dragButtonUpSince < 0) _dragButtonUpSince = now;
+            bool released = _dragButtonUpSince >= 0 && now - _dragButtonUpSince > Anim.DragReleaseGrace;
+            bool timedOut = now - _dragStartedAt > Anim.DragIdleWatchdog;
+            if (released || timedOut)
+            {
+                GD.PushWarning($"[InputGuard] Cancelling stale drag ({(released ? "mouse button is up" : "drag watchdog")}).");
+                AbortDrag();
+                return;
+            }
+        }
+        if (_inputLocked && now - _lockActivityAt > Anim.LockWatchdog)
+        {
+            ForceUnlockInput("watchdog");
+        }
+    }
+
+    private void AbortDrag(bool refresh = true)
+    {
+        var ghost = _dragGhost;
+        var source = _dragSource;
+        int fromSlot = _dragFromSlot;
+        _dragging = false;
+        _dragGhost = null;
+        _dragSource = null;
+        _dragUid = -1;
+        _dragHandIndex = -1;
+        _dragFromSlot = -1;
+        _dragOverHand = false;
+        _dragInsert = 0;
+        _dragButtonUpSince = -1;
+        _hoverSlot = null;
+        foreach (var s in _slotViews)
+        {
+            if (s == null) continue;
+            s.DropHighlight = false;
+            s.DragGlow = false;
+        }
+        if (fromSlot >= 0 && fromSlot < _slotViews.Length && _slotViews[fromSlot] != null)
+            _slotViews[fromSlot].SetCardHiddenForDrag(false);
+        if (source != null && GodotObject.IsInstanceValid(source)) source.Visible = true;
+        if (ghost != null && GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+        HideTooltip();
+        if (!_inputLocked)
+        {
+            LockInput(false);
+            if (refresh && _state != null) Refresh();
+        }
+        else
+        {
+            SetCardHoverEnabled(false);
+        }
+    }
+
+    private void ResetGuardForStableState()
+    {
+        if (_inputLocked)
+        {
+            GD.PushWarning($"[InputGuard] Clearing input lock (reason='{_lockReason}') on state refresh.");
+            _inputLocked = false;
+            _lockReason = "";
+            _lockActivityAt = 0;
+        }
+        if (_dragging || _dragGhost != null || _dragSource != null || _dragFromSlot >= 0)
+            AbortDrag(refresh: false);
+        _guardTurn = _state?.Turn ?? -1;
+        _guardPhase = _state?.Phase ?? "";
+    }
+
+    private void ForceUnlockInput(string reason)
+    {
+        GD.PushWarning($"[InputGuard] Forcing input unlock ({reason}); previous lock reason='{_lockReason}', idle {Now - _lockActivityAt:0.00}s.");
+        _inputLocked = false;
+        _lockReason = "";
+        _lockActivityAt = 0;
+        _engine.EventObserver = null;
+        ClearLiftImmediate();
+        if (_dragging || _dragGhost != null || _dragSource != null || _dragFromSlot >= 0)
+            AbortDrag(refresh: false);
+        if (_state != null)
+        {
+            LockInput(false);
+            Refresh();
+        }
+        else
+        {
+            LockInput(false);
         }
     }
 
@@ -2127,11 +2382,62 @@ public partial class GameRoot : Control
 
     private void ShowCardTooltip(CardView view)
     {
-        if (_dragging || _inputLocked || view.Def == null) return;
-        ShowTooltip(view.Def);
+        // Tooltips stay active while a slotted card is dragged, but not while a hand card is dragged.
+        if (_inputLocked || (_dragging && _dragFromSlot < 0) || view.Def == null) return;
+        ShowTooltip(view.Def, GlobalCardRect(view));
     }
 
-    private void ShowTooltip(CardDef def)
+    private static Rect2 GlobalCardRect(CardView view)
+    {
+        Transform2D xf = view.GetGlobalTransform();
+        Vector2 a = xf * Vector2.Zero;
+        Vector2 b = xf * new Vector2(view.Size.X, 0f);
+        Vector2 c = xf * new Vector2(0f, view.Size.Y);
+        Vector2 d = xf * new Vector2(view.Size.X, view.Size.Y);
+        float minX = Mathf.Min(Mathf.Min(a.X, b.X), Mathf.Min(c.X, d.X));
+        float maxX = Mathf.Max(Mathf.Max(a.X, b.X), Mathf.Max(c.X, d.X));
+        float minY = Mathf.Min(Mathf.Min(a.Y, b.Y), Mathf.Min(c.Y, d.Y));
+        float maxY = Mathf.Max(Mathf.Max(a.Y, b.Y), Mathf.Max(c.Y, d.Y));
+        return new Rect2(minX, minY, maxX - minX, maxY - minY);
+    }
+
+    private Vector2 PlaceTooltip(Rect2 anchor, Vector2 size)
+    {
+        Vector2 screen = GetViewportRect().Size;
+        if (screen.X <= 0 || screen.Y <= 0) screen = new Vector2(1280, 720);
+        float gap = (float)Anim.TooltipGap;
+        float margin = (float)Anim.TooltipScreenMargin;
+        float maxX = Mathf.Max(margin, screen.X - margin - size.X);
+        float maxY = Mathf.Max(margin, screen.Y - margin - size.Y);
+
+        // Prefer the right side of the card, then the left side. Keep the tooltip fully off the card.
+        float rightX = anchor.Position.X + anchor.Size.X + gap;
+        float leftX = anchor.Position.X - gap - size.X;
+        float x;
+        if (rightX + size.X <= screen.X - margin)
+        {
+            x = Mathf.Min(rightX, maxX);
+        }
+        else if (leftX >= margin)
+        {
+            x = Mathf.Max(leftX, margin);
+        }
+        else
+        {
+            float rightRoom = screen.X - margin - (anchor.Position.X + anchor.Size.X + gap);
+            float leftRoom = anchor.Position.X - gap - margin;
+            x = rightRoom >= leftRoom ? Mathf.Min(rightX, maxX) : Mathf.Max(leftX, margin);
+        }
+
+        // Shift up or down so the tooltip fits on screen.
+        float y = anchor.Position.Y + (anchor.Size.Y - size.Y) * 0.5f;
+        if (y + size.Y > screen.Y - margin) y = screen.Y - margin - size.Y;
+        if (y < margin) y = margin;
+        y = Mathf.Clamp(y, margin, maxY);
+        return new Vector2(x, y);
+    }
+
+    private void ShowTooltip(CardDef def, Rect2 anchor)
     {
         ClearChildren(_tooltipBox);
         _tooltipBox.AddChild(MakeLabel(_cardText.Name(def), 17, TextColor));
@@ -2161,14 +2467,7 @@ public partial class GameRoot : Control
         _tooltip.ResetSize();
         Vector2 size = _tooltip.GetCombinedMinimumSize();
         _tooltip.Size = size;
-        Vector2 mouse = GetGlobalMousePosition();
-        float x = mouse.X + 18;
-        float y = mouse.Y + 18;
-        if (x + size.X > 1272) x = mouse.X - size.X - 14;
-        if (y + size.Y > 712) y = 712 - size.Y;
-        x = Mathf.Max(4, x);
-        y = Mathf.Max(4, y);
-        _tooltip.Position = new Vector2(x, y);
+        _tooltip.Position = PlaceTooltip(anchor, size);
     }
 
     private void HideTooltip()
@@ -2185,6 +2484,7 @@ public partial class GameRoot : Control
 
     private void Refresh()
     {
+        ResetGuardForStableState();
         HideTooltip();
         ClearLiftImmediate();
         if (_state == null) return;

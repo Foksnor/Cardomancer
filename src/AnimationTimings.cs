@@ -27,6 +27,7 @@ public static class Anim
     public const float SlotInsertDrop = 24f;  // Card starts this far above its slot, then slides in.
     public const double SlotSlideIn = 0.16;   // Vertical slide down into the slot.
     public const double SlotReturn = 0.18;    // Ghost card flies back to its slot on cancel.
+    public const double SlotToHand = 0.30;    // Slotted card dropped outside the hand and slots flies into the hand.
     public const double SlotHoverTime = 0.12; // Slotted card slides out and in on hover.
     public const float SlotHoverSlide = 8f;   // Pixels the slotted card slides up on hover.
     public const double SlotGlowTime = 0.12;  // Slot glow fades in and out while dragging.
@@ -86,4 +87,14 @@ public static class Anim
     public const float CardHoverInnerAlpha = 0.65f;
     public static readonly Color CardHoverColor = new("#f4d27a");
     public static readonly Color CardHoverInnerColor = new("#fff3c9");
+
+    // Tooltips.
+    public const float TooltipGap = 10f;         // Space between the hovered card and the tooltip.
+    public const float TooltipScreenMargin = 4f; // Smallest space between a tooltip and the screen edge.
+
+    // Input safeguards.
+    public const double LockWatchdog = 3.0;        // Force unlock if an animation step makes no progress for this long.
+    public const double AwaitSafetyTimeout = 1.5;  // Longest wait for one tween before the game moves on.
+    public const double DragReleaseGrace = 0.35;   // Time with the mouse button up before a drag counts as released.
+    public const double DragIdleWatchdog = 20.0;   // Longest a drag can stay active without a release event.
 }

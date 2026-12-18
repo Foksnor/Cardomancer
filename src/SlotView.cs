@@ -158,10 +158,33 @@ public partial class SlotView : Control
         Card.Position = start;
         Card.Visible = true;
         Card.HoverEffects = false;
-        _slideTween = Card.CreateTween();
-        _slideTween.TweenProperty(Card, "position", CardHomeLocal, duration).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
-        await ToSignal(_slideTween, Tween.SignalName.Finished);
-        _slideTween = null;
+        var tween = Card.CreateTween();
+        _slideTween = tween;
+        tween.TweenProperty(Card, "position", CardHomeLocal, duration).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        bool finished = await AwaitTweenOrTimeoutAsync(tween, duration + Anim.AwaitSafetyTimeout);
+        if (ReferenceEquals(_slideTween, tween)) _slideTween = null;
+        if (!finished && Card != null && GodotObject.IsInstanceValid(Card) && Card.Visible && !_cardHidden)
+            Card.Position = CardHomeLocal;
+    }
+
+    private async Task<bool> AwaitTweenOrTimeoutAsync(Tween tween, double timeout)
+    {
+        Task finished = AwaitTweenFinishedAsync(tween);
+        Task timeoutTask = AwaitTimerAsync(GetTree().CreateTimer(Math.Max(0.05, timeout)));
+        Task done = await Task.WhenAny(finished, timeoutTask);
+        if (done == finished) return true;
+        GD.PushWarning("[InputGuard] Slot slide tween did not finish in time; continuing.");
+        return false;
+    }
+
+    private static async Task AwaitTweenFinishedAsync(Tween tween)
+    {
+        await tween.ToSignal(tween, Tween.SignalName.Finished);
+    }
+
+    private static async Task AwaitTimerAsync(SceneTreeTimer timer)
+    {
+        await timer.ToSignal(timer, SceneTreeTimer.SignalName.Timeout);
     }
 
     private void SlideCard(bool hovered)

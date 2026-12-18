@@ -193,6 +193,23 @@ public sealed class GameEngine
     }
 
     /// <summary>
+    /// Sends a slotted card to the end of the hand, leaving the slot empty.
+    /// The slot enhancement stays on the slot.
+    /// </summary>
+    public bool SendSlotCardToHand(GameState s, int slotIndex)
+    {
+        if (s.Phase != Phases.Player) return false;
+        var player = Player(s);
+        if (player == null || !player.Alive) return false;
+        if (slotIndex < 0 || slotIndex >= player.Slots.Count) return false;
+        var slot = player.Slots[slotIndex];
+        if (slot.Card == null) return false;
+        player.Hand.Add(slot.Card);
+        slot.Card = null;
+        return true;
+    }
+
+    /// <summary>
     /// End Turn: discard unplayed hand, resolve player slots left to right, then enemy phase.
     /// Leaves Phase as RoundComplete, Won, or Lost. The caller saves after a complete round,
     /// then calls StartNextTurn.
