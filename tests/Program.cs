@@ -1,0 +1,1039 @@
+using System.Text.Json;
+using Cardomancer.Core;
+
+namespace Cardomancer.Tests;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+    private static string _root = "";
+    private static GameData _baseData = null!;
+    private static Loc _loc = null!;
+
+    private static int Main()
+    {
+        _root = FindRepoRoot();
+        _loc = Loc.FromJson(File.ReadAllText(Path.Combine(_root, "translations", "en.json")));
+        _baseData = GameData.Load(
+            File.ReadAllText(Path.Combine(_root, "data", "balance.json")),
+            File.ReadAllText(Path.Combine(_root, "data", "cards.json")));
+
+        Run("data and localization", DataAndLocalization);
+        Run("new game setup", NewGameSetup);
+        Run("draw rules and reshuffle", DrawRules);
+        Run("draw effects wait for next turn", DrawEffectWaits);
+        Run("slot placement and swap", SlotPlacement);
+        Run("end turn order and player/enemy phases", EndTurnOrder);
+        Run("effect steps run in order and skip invalid targets", EffectSteps);
+        Run("discard step", DiscardStep);
+        Run("enhancement stacking and replacement", EnhancementStacking);
+        Run("fire enhancement", FireEnhancement);
+        Run("shock enhancement", ShockEnhancement);
+        Run("retrigger enhancement", RetriggerEnhancement);
+        Run("enhance sigils through slot resolution", EnhannceSigils);
+        Run("target rules: nearest and cleave", TargetRules);
+        Run("enemy base rule movement", EnemyBaseRule);
+        Run("enemy uses same slot and enhancement rules", EnemySameRules);
+        Run("enemy death, corpse and pending action cleanup", EnemyDeath);
+        Run("corpse blocks movement and can be destroyed", CorpseRules);
+        Run("win and card reward", WinAndReward);
+        Run("lose at zero health", LoseCondition);
+        Run("save and resume round determinism", SaveAndResume);
+        Run("save version check and file roundtrip", SaveVersion);
+        Run("preview turn uses a copy", PreviewTurn);
+        Run("deck requirements", DeckRequirements);
+
+        Console.WriteLine();
+        Console.WriteLine($"Tests passed: {_passed}, failed: {_failed}");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    // ------------------------------------------------------------------ harness
+
+    private static void Run(string name, Action test)
+    {
+        try
+        {
+            test();
+            _passed++;
+            Console.WriteLine($"[PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.WriteLine($"[FAIL] {name}: {ex.Message}");
+        }
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition) throw new Exception(message);
+    }
+
+    private static void Eq<T>(T actual, T expected, string message)
+    {
+        if (!EqualityComparer<T>.Default.Equals(actual, expected))
+            throw new Exception($"{message} (expected: {expected}, actual: {actual})");
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "data", "balance.json")) &&
+                File.Exists(Path.Combine(dir.FullName, "translations", "en.json")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new Exception("Repository root with data/ not found.");
+    }
+
+    private static GameEngine EngineWith(params CardDef[] extraCards)
+    {
+        var balance = new BalanceData
+        {
+            GridWidth = _baseData.Balance.GridWidth,
+            GridHeight = _baseData.Balance.GridHeight,
+            Slots = _baseData.Balance.Slots,
+            BaseDraw = _baseData.Balance.BaseDraw,
+            EnemyMoveToward = _baseData.Balance.EnemyMoveToward,
+            RewardChoices = _baseData.Balance.RewardChoices,
+            MaxEnhanceCharges = _baseData.Balance.MaxEnhanceCharges,
+            Enhancements = new EnhancementNumbers
+            {
+                FireBonusDamage = _baseData.Balance.Enhancements.FireBonusDamage,
+                ShockDamage = _baseData.Balance.Enhancements.ShockDamage
+            },
+            Player = new PlayerSetup
+            {
+                Id = _baseData.Balance.Player.Id,
+                NameKey = _baseData.Balance.Player.NameKey,
+                Art = _baseData.Balance.Player.Art,
+                Hp = _baseData.Balance.Player.Hp,
+                X = _baseData.Balance.Player.X,
+                Y = _baseData.Balance.Player.Y
+            },
+            Enemies = _baseData.Balance.Enemies.Select(e => new EnemySetup { Id = e.Id, Template = e.Template, X = e.X, Y = e.Y }).ToList()
+        };
+        var file = new CardDataFile
+        {
+            Cards = _baseData.CardsFile.Cards.Concat(extraCards).ToList(),
+            StartingDeck = _baseData.CardsFile.StartingDeck.ToList(),
+            EnemyTemplates = _baseData.CardsFile.EnemyTemplates.ToDictionary(kv => kv.Key, kv => kv.Value),
+            RewardPool = _baseData.CardsFile.RewardPool.ToList()
+        };
+        return new GameEngine(GameData.FromData(balance, file), _loc);
+    }
+
+    private static GameEngine Engine => new(_baseData, _loc);
+
+    private static ActorState PlayerOf(GameState s) => s.Actors.First(a => a.Kind == ActorKinds.Player);
+    private static ActorState EnemyOf(GameState s, int index = 0) => s.Actors.Where(a => a.Kind == ActorKinds.Enemy).ElementAt(index);
+
+    private static void ClearCards(ActorState a)
+    {
+        a.Hand.Clear();
+        a.DrawPile.Clear();
+        a.Discard.Clear();
+        foreach (var slot in a.Slots)
+        {
+            slot.Card = null;
+            slot.Enhancement = null;
+            slot.Charges = 0;
+        }
+        a.PendingDraw = 0;
+    }
+
+    private static CardInstance NewCard(GameState s, string defId) => new() { Uid = s.NextUid++, DefId = defId };
+
+    private static CardInstance PutInSlot(GameState s, ActorState actor, int slot, string defId)
+    {
+        var card = NewCard(s, defId);
+        actor.Slots[slot].Card = card;
+        return card;
+    }
+
+    private static CardDef CardDef(string id, TargetRule rule, int range, params EffectStep[] steps) => new()
+    {
+        Id = id,
+        NameKey = "card." + id + ".name",
+        Rarity = "Common",
+        Art = "damage",
+        TargetRule = rule,
+        Range = range,
+        Steps = steps.ToList()
+    };
+
+    private static EffectStep Step(StepType type, int amount, EnhancementType? enhancement = null) => new()
+    {
+        Type = type,
+        Amount = amount,
+        Enhancement = enhancement
+    };
+
+    private static GameState SinglePlayerState(GameEngine engine, ulong seed = 12345)
+    {
+        var s = engine.NewGame(seed);
+        // Keep only player and the first enemy for focused tests.
+        var firstEnemy = s.Actors.First(a => a.Kind == ActorKinds.Enemy);
+        s.Actors.RemoveAll(a => a.Kind == ActorKinds.Enemy && !ReferenceEquals(a, firstEnemy));
+        s.Corpses.Clear();
+        return s;
+    }
+
+    // ------------------------------------------------------------------ tests
+
+    private static void DataAndLocalization()
+    {
+        foreach (var card in _baseData.CardsFile.Cards)
+        {
+            Assert(_loc.Has(card.NameKey), $"Missing name key {card.NameKey}");
+            Assert(card.Steps.Count > 0, $"Card {card.Id} has no steps");
+            var text = new CardText(_baseData, _loc);
+            Assert(!text.TargetLine(card).StartsWith("target."), $"Missing target text for {card.Id}");
+            foreach (var line in text.StepLines(card))
+                Assert(!line.StartsWith("step."), $"Missing step text for {card.Id}: {line}");
+            foreach (var line in text.GlossaryLines(card))
+                Assert(!line.StartsWith("glossary."), $"Missing glossary text for {card.Id}: {line}");
+            Assert(!text.Rarity(card).StartsWith("rarity."), $"Missing rarity text for {card.Id}");
+        }
+        foreach (var key in new[] { "ui.end_turn", "ui.preview_turn", "ui.draw_pile", "ui.discard_pile", "ui.reward_title", "glossary.burn", "glossary.discard" })
+            Assert(_loc.Has(key), $"Missing UI key {key}");
+        Assert(_loc.T("glossary.burn").Contains("run deck"), "Burn glossary must say it removes a card from the run deck");
+        Assert(_loc.T("glossary.discard").Contains("discard pile"), "Discard glossary must mention the discard pile");
+        // All event keys used by the engine must exist.
+        foreach (var key in new[] { "event.turn_start", "event.draw", "event.reshuffle", "event.discard_hand", "event.play_card", "event.damage", "event.heal", "event.move", "event.pending_draw", "event.discard_card", "event.enhance", "event.corpse_xp", "event.corpse_destroyed", "event.fire_bonus", "event.shock", "event.retrigger", "event.act", "event.place", "event.death", "event.player_down", "event.enemy_phase", "event.win", "event.lost" })
+            Assert(_loc.Has(key), $"Missing event key {key}");
+    }
+
+    private static void NewGameSetup()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(42);
+        Eq(s.Turn, 1, "turn");
+        Eq(s.Phase, Phases.Player, "phase");
+        Eq(s.SaveVersion, SaveSerializer.CurrentVersion, "save version");
+        var p = PlayerOf(s);
+        Eq(p.Hand.Count, 7, "player starts with 7 cards");
+        Eq(p.MaxHp, 40, "Knevelaar high health");
+        Eq(p.Slots.Count, 4, "4 active slots");
+        Eq(s.Actors.Count(a => a.Kind == ActorKinds.Enemy), 2, "two enemies");
+        foreach (var e in s.Actors.Where(a => a.Kind == ActorKinds.Enemy))
+        {
+            Eq(e.Hand.Count, 7, "enemy draws 7");
+            Assert(e.MaxHp < p.MaxHp, "enemy weaker than Knevelaar");
+        }
+        var uids = s.Actors.SelectMany(a => a.Hand.Concat(a.DrawPile)).Select(c => c.Uid).ToList();
+        Eq(uids.Distinct().Count(), uids.Count, "card uids are unique");
+        Eq(p.Hand.Count + p.DrawPile.Count, _baseData.CardsFile.StartingDeck.Count, "full starting deck");
+        // Same seed -> same shuffle.
+        var s2 = engine.NewGame(42);
+        var p2 = PlayerOf(s2);
+        Eq(string.Join(",", p.Hand.Select(c => c.DefId)), string.Join(",", p2.Hand.Select(c => c.DefId)), "deterministic seed");
+    }
+
+    private static void DrawRules()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(7);
+        var p = PlayerOf(s);
+        ClearCards(p);
+        // 9 cards: 4 in draw pile, 5 in discard, empty hand.
+        for (int i = 0; i < 4; i++) p.DrawPile.Add(NewCard(s, "strike"));
+        for (int i = 0; i < 5; i++) p.Discard.Add(NewCard(s, "strike"));
+
+        var events = new List<GameEvent>();
+        engine.StartNextTurn(s, events);
+        Eq(p.Hand.Count, 7, "draws 7 (4 from draw pile, 3 after shuffle)");
+        Eq(p.DrawPile.Count, 2, "draw pile after shuffle");
+        Eq(p.Discard.Count, 0, "discard shuffled into draw pile");
+        Assert(events.Any(e => e.Key == "event.reshuffle"), "reshuffle event");
+        Eq(s.Turn, 2, "turn advanced");
+
+        // Draw pile empty and discard also empty: draw what exists.
+        ClearCards(p);
+        p.Hand.Add(NewCard(s, "strike"));
+        p.Hand.Add(NewCard(s, "strike"));
+        p.Discard.Add(NewCard(s, "strike"));
+        engine.StartNextTurn(s);
+        Eq(p.Hand.Count, 3, "draws all available cards");
+        Eq(p.DrawPile.Count, 0, "empty draw pile");
+        Eq(p.Discard.Count, 0, "empty discard");
+    }
+
+    private static void DrawEffectWaits()
+    {
+        var drawCard = CardDef("test_draw2", TargetRule.Self, 0, Step(StepType.Draw, 2));
+        var engine = EngineWith(drawCard);
+        var s = SinglePlayerState(engine, 5);
+        var p = PlayerOf(s);
+        ClearCards(p);
+        for (int i = 0; i < 10; i++) p.DrawPile.Add(NewCard(s, "strike"));
+        PutInSlot(s, p, 0, "test_draw2");
+
+        var events = new List<GameEvent>();
+        Assert(engine.EndTurn(s, events), "EndTurn accepted");
+        Eq(s.Phase, Phases.RoundComplete, "round complete");
+        Eq(p.PendingDraw, 2, "pending draw waits");
+        Eq(p.Hand.Count, 0, "no card drawn during EndTurn");
+
+        engine.StartNextTurn(s, events);
+        Eq(s.Turn, 2, "turn 2");
+        Eq(p.Hand.Count, 9, "base draw 7 + 2 pending");
+        Eq(p.PendingDraw, 0, "pending draw reset");
+    }
+
+    private static void SlotPlacement()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(11);
+        var p = PlayerOf(s);
+        ClearCards(p);
+        for (int i = 0; i < 3; i++) p.Hand.Add(NewCard(s, "strike"));
+        var firstId = p.Hand[0].Uid;
+        var secondId = p.Hand[1].Uid;
+
+        Assert(!engine.PlaceCardFromHand(s, 5, 0), "invalid hand index rejected");
+        Assert(!engine.PlaceCardFromHand(s, 0, 9), "invalid slot index rejected");
+        Assert(engine.PlaceCardFromHand(s, 0, 1), "place first card");
+        Eq(p.Hand.Count, 2, "hand after place");
+        Eq(p.Slots[1].Card!.Uid, firstId, "slot holds placed card");
+
+        // Dropping onto an occupied slot swaps: the old card returns to hand.
+        Assert(engine.PlaceCardFromHand(s, 0, 1), "swap into occupied slot");
+        Eq(p.Slots[1].Card!.Uid, secondId, "new card in slot");
+        Eq(p.Hand.Count, 2, "hand count unchanged by swap");
+        Assert(p.Hand.Any(c => c.Uid == firstId), "old card returned to hand");
+
+        // Enhancements stay on the slot through swaps and stay visible on empty slots.
+        p.Slots[1].Enhancement = EnhancementType.Fire;
+        p.Slots[1].Charges = 2;
+        Assert(engine.PlaceCardFromHand(s, 0, 1), "second swap");
+        Eq(p.Slots[1].Enhancement, EnhancementType.Fire, "enhancement stays on slot after swap");
+        Eq(p.Slots[1].Charges, 2, "charges stay on slot after swap");
+        p.Slots[1].Card = null;
+        Eq(p.Slots[1].Enhancement, EnhancementType.Fire, "enhancement stays on empty slot");
+        Eq(p.Slots[1].Charges, 2, "charges stay on empty slot");
+
+        s.Phase = Phases.RoundComplete;
+        Assert(!engine.PlaceCardFromHand(s, 0, 0), "cannot place outside player phase");
+    }
+
+    private static void EndTurnOrder()
+    {
+        var engine = Engine;
+        var s = SinglePlayerState(engine, 9);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        e.X = 5;
+        e.Y = 5;
+        p.X = 0;
+        p.Y = 0;
+        for (int i = 0; i < 3; i++) p.Hand.Add(NewCard(s, "healing_potion"));
+        PutInSlot(s, e, 0, "claw");
+        e.Slots[0].Card = null;
+        e.Hand.Add(NewCard(s, "claw"));
+        p.Hp = 20;
+        PutInSlot(s, p, 3, "healing_potion");
+        PutInSlot(s, p, 0, "strike"); // heals first? strike has no target at (0,0)
+
+        var events = new List<GameEvent>();
+        Assert(engine.EndTurn(s, events), "EndTurn ok");
+        Eq(p.Hand.Count, 0, "unplayed hand discarded before resolution");
+        Eq(p.Discard.Count, 3, "hand cards in discard");
+        var playEvents = events.Where(ev => ev.Key == "event.play_card").ToList();
+        Assert(playEvents.Count >= 2, "player plays slot cards");
+        Eq(playEvents[0].Args[1], "Strike", "slot 0 resolves first");
+        Eq(playEvents[1].Args[1], "Healing Potion", "slot 3 resolves after slot 0");
+        int enemyPhaseIdx = events.FindIndex(ev => ev.Key == "event.enemy_phase");
+        int actIdx = events.FindIndex(ev => ev.Key == "event.act");
+        Assert(enemyPhaseIdx > 0 && actIdx > enemyPhaseIdx, "enemy phase after player slots");
+        Assert(events.Any(ev => ev.Key == "event.place"), "enemy places a card from hand");
+        var enemyPlay = events.Skip(enemyPhaseIdx).First(ev => ev.Key == "event.play_card");
+        Assert(enemyPlay.Args[0] == "Ghoul", "enemy plays after player");
+        Eq(s.Phase, Phases.RoundComplete, "round complete after enemy phase");
+        Eq(e.Hand.Count, 0, "enemy hand discarded after activation");
+    }
+
+    private static void EffectSteps()
+    {
+        var twin = CardDef("test_twin", TargetRule.NearestEnemy, 1,
+            Step(StepType.Damage, 3), Step(StepType.Damage, 3));
+        var missDraw = CardDef("test_miss_draw", TargetRule.NearestEnemy, 1,
+            Step(StepType.Damage, 5), Step(StepType.Draw, 1));
+        var drain = CardDef("test_drain", TargetRule.NearestEnemy, 1,
+            Step(StepType.Damage, 5), Step(StepType.Heal, 3));
+        var engine = EngineWith(twin, missDraw, drain);
+        var s = SinglePlayerState(engine, 21);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 1;
+        e.X = 2;
+        e.Y = 1;
+        e.Hp = 50;
+        e.MaxHp = 50;
+        p.Hp = 10;
+        // Enemy deck is empty so it only places its one card? Keep its hand and slots empty.
+        PutInSlot(s, p, 0, "test_twin");
+        PutInSlot(s, p, 1, "test_drain");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        // twin hits twice (6), drain hits 5 then heals 3 -> enemy loses 11, player heals 3.
+        Eq(e.Hp, 39, "repeated steps and ordered steps resolved");
+        Eq(p.Hp, 13, "heal step heals");
+        int lastTwinDamage = events.FindLastIndex(ev => ev.Key == "event.damage" && ev.Args[2] == "Ghoul" && ev.Args[1] == "3");
+        Assert(lastTwinDamage >= 0, "two 3-damage steps");
+        int drainHeal = events.FindIndex(ev => ev.Key == "event.heal");
+        int drainDamage = events.FindLastIndex(ev => ev.Key == "event.damage" && ev.Args[1] == "5");
+        Assert(drainDamage >= 0 && drainHeal > drainDamage, "heal step runs after damage step");
+
+        // Step without a valid target is skipped, later steps still run.
+        var s2 = SinglePlayerState(engine, 22);
+        var p2 = PlayerOf(s2);
+        var e2 = EnemyOf(s2);
+        ClearCards(p2);
+        ClearCards(e2);
+        p2.X = 0;
+        p2.Y = 0;
+        e2.X = 5;
+        e2.Y = 5;
+        PutInSlot(s2, p2, 0, "test_miss_draw");
+        engine.EndTurn(s2);
+        Eq(e2.Hp, 9, "no target: damage skipped");
+        Eq(p2.PendingDraw, 1, "next step still runs");
+    }
+
+    private static void DiscardStep()
+    {
+        var filter = CardDef("test_filter", TargetRule.Self, 0, Step(StepType.Discard, 2));
+        filter.NameKey = "card.tactician.name"; // reuse existing translation key
+        var engine = EngineWith(filter);
+        var s = SinglePlayerState(engine, 31);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        e.X = 5;
+        e.Y = 5;
+        e.Hp = 50;
+        e.MaxHp = 50;
+        // Enemy fills all 4 slots so 3 cards stay in hand during resolution.
+        PutInSlot(s, e, 0, "test_filter");
+        PutInSlot(s, e, 1, "shamble");
+        PutInSlot(s, e, 2, "shamble");
+        PutInSlot(s, e, 3, "shamble");
+        for (int i = 0; i < 3; i++) e.Hand.Add(NewCard(s, "shamble"));
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        int discardEvents = events.Count(ev => ev.Key == "event.discard_card");
+        Eq(discardEvents, 2, "discard step discards 2 random cards");
+        Eq(e.Discard.Count, 3, "2 discarded by step + 1 remaining hand card");
+        Eq(e.Hand.Count, 0, "hand empty after enemy activation");
+    }
+
+    private static void EnhancementStacking()
+    {
+        var slot = new SlotState { Enhancement = EnhancementType.Fire, Charges = 2 };
+        GameEngine.ApplyEnhancement(slot, EnhancementType.Fire, 1, 9);
+        Eq(slot.Enhancement, EnhancementType.Fire, "same type keeps type");
+        Eq(slot.Charges, 3, "same type adds charges");
+        GameEngine.ApplyEnhancement(slot, EnhancementType.Shock, 1, 9);
+        Eq(slot.Enhancement, EnhancementType.Shock, "different type replaces");
+        Eq(slot.Charges, 1, "different type starts at 1 charge");
+        GameEngine.ApplyEnhancement(slot, EnhancementType.Shock, 5, 9);
+        Eq(slot.Charges, 6, "charges add");
+        GameEngine.ApplyEnhancement(slot, EnhancementType.Shock, 9, 9);
+        Eq(slot.Charges, 9, "charges capped by editable max");
+    }
+
+    private static void FireEnhancement()
+    {
+        var engine = Engine;
+        var s = SinglePlayerState(engine, 41);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 1;
+        e.X = 2;
+        e.Y = 1;
+        e.Hp = 60;
+        e.MaxHp = 60;
+        p.Slots[0].Enhancement = EnhancementType.Fire;
+        p.Slots[0].Charges = 2;
+        PutInSlot(s, p, 0, "strike");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        // Strike 6 + Fire 2 = 8; one charge spent.
+        Assert(events.Any(ev => ev.Key == "event.fire_bonus"), "fire triggers");
+        Eq(p.Slots[0].Charges, 1, "fire spent one charge");
+        Eq(e.Hp, 52, "strike 6 + fire bonus 2");
+    }
+
+    private static void ShockEnhancement()
+    {
+        var engine = Engine;
+        var s = SinglePlayerState(engine, 42);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 1;
+        e.X = 2;
+        e.Y = 1;
+        e.Hp = 60;
+        e.MaxHp = 60;
+        p.Slots[0].Enhancement = EnhancementType.Shock;
+        p.Slots[0].Charges = 1;
+        PutInSlot(s, p, 0, "strike");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Eq(e.Hp, 60 - 3 - 6, "shock 3 then strike 6");
+        Eq(p.Slots[0].Charges, 0, "shock spent one charge");
+        int shockIdx = events.FindIndex(ev => ev.Key == "event.shock");
+        int strikeDmgIdx = events.FindIndex(ev => ev.Key == "event.damage" && ev.Args[1] == "6");
+        Assert(shockIdx >= 0 && strikeDmgIdx > shockIdx, "shock resolves before card steps");
+
+        // Fire is not spent on a card without damage steps.
+        engine.StartNextTurn(s);
+        p.Slots[0].Enhancement = EnhancementType.Fire;
+        p.Slots[0].Charges = 1;
+        p.Slots[0].Card = null;
+        PutInSlot(s, p, 0, "healing_potion");
+        engine.EndTurn(s);
+        Eq(p.Slots[0].Charges, 1, "fire not spent on non-damage card");
+
+        // Shock is not spent when there is no valid target.
+        var s2 = SinglePlayerState(engine, 43);
+        var p2 = PlayerOf(s2);
+        var e2 = EnemyOf(s2);
+        ClearCards(p2);
+        ClearCards(e2);
+        p2.X = 0;
+        p2.Y = 0;
+        e2.X = 5;
+        e2.Y = 5;
+        p2.Slots[0].Enhancement = EnhancementType.Shock;
+        p2.Slots[0].Charges = 2;
+        PutInSlot(s2, p2, 0, "strike");
+        engine.EndTurn(s2);
+        Eq(p2.Slots[0].Charges, 2, "shock not spent without a target");
+    }
+
+    private static void RetriggerEnhancement()
+    {
+        var engine = Engine;
+        var s = SinglePlayerState(engine, 51);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 1;
+        e.X = 2;
+        e.Y = 1;
+        e.Hp = 100;
+        e.MaxHp = 100;
+        p.Slots[0].Enhancement = EnhancementType.Retrigger;
+        p.Slots[0].Charges = 2;
+        PutInSlot(s, p, 0, "strike");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Eq(e.Hp, 100 - 18, "retrigger 2 plays whole card 3 times");
+        Eq(p.Slots[0].Charges, 0, "retrigger charges spent");
+        Assert(events.Any(ev => ev.Key == "event.retrigger"), "retrigger event");
+    }
+
+    private static void EnhannceSigils()
+    {
+        var engine = Engine;
+        var s = SinglePlayerState(engine, 61);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        e.X = 5;
+        e.Y = 5;
+        e.Hp = 100;
+        e.MaxHp = 100;
+        // Flame sigil adds Fire 1 to its own slot.
+        PutInSlot(s, p, 0, "flame_sigil");
+        engine.EndTurn(s);
+        Eq(p.Slots[0].Enhancement, EnhancementType.Fire, "sigil enhances own slot");
+        Eq(p.Slots[0].Charges, 1, "charge count");
+        // Same type adds charges (keep the sigil in the slot for another turn).
+        engine.StartNextTurn(s);
+        engine.EndTurn(s);
+        Eq(p.Slots[0].Enhancement, EnhancementType.Fire, "still fire");
+        Eq(p.Slots[0].Charges, 2, "same type adds charges");
+        // Different type replaces with 1 charge, even on an originally empty slot.
+        engine.StartNextTurn(s);
+        p.Slots[0].Card = null;
+        PutInSlot(s, p, 0, "shock_sigil");
+        engine.EndTurn(s);
+        Eq(p.Slots[0].Enhancement, EnhancementType.Shock, "different type replaces");
+        Eq(p.Slots[0].Charges, 1, "replacement charge");
+        // Swap a Strike into the Shock slot for next turn.
+        engine.StartNextTurn(s);
+        var strike = NewCard(s, "strike");
+        p.Hand.Add(strike);
+        Assert(engine.PlaceCardFromHand(s, p.Hand.Count - 1, 0), "swap sigil for strike");
+        p.X = 4;
+        p.Y = 4;
+        e.X = 5;
+        e.Y = 4;
+        engine.EndTurn(s);
+        Eq(p.Slots[0].Charges, 0, "shock charge spent on strike");
+        Eq(e.Hp, 100 - 3 - 6, "shock + strike damage");
+    }
+
+    private static void TargetRules()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(71);
+        var p = PlayerOf(s);
+        var e1 = s.Actors.First(a => a.Id == "enemy_1");
+        var e2 = s.Actors.First(a => a.Id == "enemy_2");
+        ClearCards(p);
+        ClearCards(e1);
+        ClearCards(e2);
+        p.X = 1;
+        p.Y = 1;
+        e1.X = 4;
+        e1.Y = 1;
+        e2.X = 2;
+        e2.Y = 2;
+        e1.Hp = 20;
+        e1.MaxHp = 20;
+        e2.Hp = 20;
+        e2.MaxHp = 20;
+        // Cleave at range 1: nearest is e2? distance to e2 = 2, e1 = 3 -> none in range 1.
+        PutInSlot(s, p, 0, "cleave");
+        engine.EndTurn(s);
+        Eq(e1.Hp, 20, "enemy out of cleave range");
+        Eq(e2.Hp, 20, "nearest enemy out of range");
+
+        // Move e2 next to player; put e1 next to e2 (adjacent) so cleave hits both.
+        engine.StartNextTurn(s);
+        p.Slots[0].Card = null;
+        p.X = 1;
+        p.Y = 1;
+        e2.X = 2;
+        e2.Y = 1;
+        e1.X = 3;
+        e1.Y = 1;
+        PutInSlot(s, p, 0, "cleave");
+        engine.EndTurn(s);
+        Eq(e2.Hp, 20 - 4, "primary target takes cleave damage");
+        Eq(e1.Hp, 20 - 4, "adjacent enemy also takes cleave damage");
+
+        // Nearest target with tie-break on id when distances are equal.
+        var s2 = SinglePlayerState(engine, 72);
+        var p2 = PlayerOf(s2);
+        var en = EnemyOf(s2);
+        ClearCards(p2);
+        ClearCards(en);
+        p2.X = 0;
+        p2.Y = 0;
+        en.X = 1;
+        en.Y = 0;
+        en.Hp = 20;
+        en.MaxHp = 20;
+        PutInSlot(s2, p2, 0, "strike");
+        engine.EndTurn(s2);
+        Eq(en.Hp, 14, "nearest in-range enemy takes strike");
+    }
+
+    private static void EnemyBaseRule()
+    {
+        var engine = Engine;
+        // Case 1: moves up to 2 cells and stops where attack can hit (range 1).
+        var s = SinglePlayerState(engine, 81);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 0;
+        e.X = 4;
+        e.Y = 0;
+        p.Hp = 40;
+        e.Hand.Add(NewCard(s, "claw"));
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Eq(e.X, 2, "enemy moved 2 cells and stopped in attack range");
+        Eq(e.Y, 0, "same row");
+        Eq(p.Hp, 38, "enemy claw hits for 2");
+        Assert(events.Count(ev => ev.Key == "event.move" && ev.Args[0] == "Ghoul") == 2, "two move steps");
+
+        // Case 2: stops after 1 cell if attack can already hit there.
+        var s2 = SinglePlayerState(engine, 82);
+        var p2 = PlayerOf(s2);
+        var e2 = EnemyOf(s2);
+        ClearCards(p2);
+        ClearCards(e2);
+        p2.X = 1;
+        p2.Y = 0;
+        e2.X = 3;
+        e2.Y = 0;
+        e2.Hand.Add(NewCard(s2, "claw"));
+        engine.EndTurn(s2);
+        Eq(e2.X, 2, "enemy stops on first cell where attack hits");
+        Eq(p2.Hp, 38, "attack hits");
+
+        // Case 3: already in range: no move.
+        var s3 = SinglePlayerState(engine, 83);
+        var p3 = PlayerOf(s3);
+        var e3 = EnemyOf(s3);
+        ClearCards(p3);
+        ClearCards(e3);
+        p3.X = 1;
+        p3.Y = 0;
+        e3.X = 2;
+        e3.Y = 0;
+        e3.Hand.Add(NewCard(s3, "claw"));
+        engine.EndTurn(s3);
+        Eq(e3.X, 2, "no move when already in range");
+        Eq(p3.Hp, 38, "attack hits without moving");
+
+        // Case 4: corpse blocks the direct path, enemy goes around.
+        var s4 = SinglePlayerState(engine, 84);
+        var p4 = PlayerOf(s4);
+        var e4 = EnemyOf(s4);
+        ClearCards(p4);
+        ClearCards(e4);
+        p4.X = 1;
+        p4.Y = 0;
+        e4.X = 4;
+        e4.Y = 0;
+        s4.Corpses.Add(new CorpseState { Id = s4.NextCorpseId++, X = 3, Y = 0 });
+        e4.Hand.Add(NewCard(s4, "claw"));
+        engine.EndTurn(s4);
+        Assert(!(e4.X == 3 && e4.Y == 0), "enemy never stands on the corpse");
+        Eq(e4.X, 3, "enemy moves around via row 1");
+        Eq(e4.Y, 1, "enemy detours");
+        Eq(p4.Hp, 40, "no attack this turn after detour");
+    }
+
+    private static void EnemySameRules()
+    {
+        var engine = Engine;
+        var s = SinglePlayerState(engine, 91);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 0;
+        e.X = 2;
+        e.Y = 0;
+        e.Slots[0].Enhancement = EnhancementType.Shock;
+        e.Slots[0].Charges = 1;
+        e.Slots[0].Card = NewCard(s, "claw");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        // Shock 3 + Claw 2 = 5.
+        Eq(p.Hp, 40 - 5, "enemy slot enhancement triggers");
+        Eq(e.Slots[0].Charges, 0, "enemy shock charge spent");
+        Assert(events.Any(ev => ev.Key == "event.shock" && ev.Args[0] == "Ghoul"), "enemy shock event");
+
+        // Enemy slot card stays in play next turn.
+        engine.StartNextTurn(s);
+        Eq(e.Slots[0].Card!.DefId, "claw", "enemy slot card persists");
+    }
+
+    private static void EnemyDeath()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(101);
+        var p = PlayerOf(s);
+        var e1 = s.Actors.First(a => a.Id == "enemy_1");
+        var e2 = s.Actors.First(a => a.Id == "enemy_2");
+        foreach (var a in new[] { p, e1, e2 }) ClearCards(a);
+        p.X = 1;
+        p.Y = 1;
+        e1.X = 2;
+        e1.Y = 1;
+        e2.X = 5;
+        e2.Y = 5;
+        e1.Hp = 5;
+        e2.Hp = 50;
+        e2.MaxHp = 50;
+        e1.Hand.Add(NewCard(s, "claw"));
+        e1.DrawPile.Add(NewCard(s, "claw"));
+        e1.Discard.Add(NewCard(s, "claw"));
+        e1.Slots[1].Card = NewCard(s, "claw");
+        e1.Slots[1].Enhancement = EnhancementType.Fire;
+        e1.Slots[1].Charges = 2;
+        e1.PendingDraw = 3;
+        PutInSlot(s, p, 0, "strike");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+
+        Assert(!e1.Alive, "enemy dead");
+        Eq(e1.Hand.Count, 0, "enemy hand removed");
+        Eq(e1.DrawPile.Count, 0, "enemy deck removed");
+        Eq(e1.Discard.Count, 0, "enemy discard removed");
+        Assert(e1.Slots.All(sl => sl.Card == null && sl.Enhancement == null && sl.Charges == 0), "enemy slots cleared");
+        Eq(e1.PendingDraw, 0, "pending draw cancelled");
+        Eq(s.Corpses.Count, 1, "one corpse left");
+        Eq(s.Corpses[0].X, 2, "corpse x");
+        Eq(s.Corpses[0].Y, 1, "corpse y");
+        Eq(s.Corpses[0].Hp, 1, "corpse has 1 HP");
+        Assert(!events.Any(ev => ev.Key == "event.act" && ev.Args[0] == "Ghoul"), "dead enemy skipped in turn order");
+        Assert(events.Any(ev => ev.Key == "event.act" && ev.Args[0] == "Carrion Ghoul"), "other enemy still acts");
+        Eq(s.Phase, Phases.RoundComplete, "round complete while another enemy lives");
+    }
+
+    private static void CorpseRules()
+    {
+        var engine = Engine;
+        var s = SinglePlayerState(engine, 111);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 1;
+        e.X = 5;
+        e.Y = 5;
+        e.Hp = 50;
+        e.MaxHp = 50;
+        s.Corpses.Add(new CorpseState { Id = s.NextCorpseId++, X = 1, Y = 2, Hp = 1, MaxHp = 1 });
+        PutInSlot(s, p, 0, "grave_knowledge");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Eq(p.Xp, 4, "corpse used to gain XP");
+        Eq(s.Corpses.Count, 0, "corpse consumed");
+        Assert(events.Any(ev => ev.Key == "event.corpse_xp"), "corpse xp event");
+        Eq(p.Hand.Count, 0, "player hand discarded");
+
+        // No nearby corpse: step skipped, nothing gained.
+        engine.StartNextTurn(s);
+        var xpBefore = p.Xp;
+        p.Slots[0].Card = null;
+        p.X = 1;
+        p.Y = 1;
+        PutInSlot(s, p, 0, "grave_knowledge");
+        engine.EndTurn(s);
+        Eq(p.Xp, xpBefore, "no XP without a nearby corpse");
+
+        // Corpse can be destroyed by damage; Corpse Shatter also draws next turn.
+        engine.StartNextTurn(s);
+        p.Slots[0].Card = null;
+        s.Corpses.Add(new CorpseState { Id = s.NextCorpseId++, X = 2, Y = 2, Hp = 1, MaxHp = 1 });
+        PutInSlot(s, p, 0, "corpse_shatter");
+        var events2 = new List<GameEvent>();
+        engine.EndTurn(s, events2);
+        Eq(s.Corpses.Count, 0, "corpse destroyed by damage");
+        Assert(events2.Any(ev => ev.Key == "event.corpse_destroyed"), "corpse destroyed event");
+        Eq(p.PendingDraw, 1, "next step runs after corpse destroyed");
+    }
+
+    private static void WinAndReward()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(121);
+        var p = PlayerOf(s);
+        var e1 = s.Actors.First(a => a.Id == "enemy_1");
+        var e2 = s.Actors.First(a => a.Id == "enemy_2");
+        foreach (var a in new[] { p, e1, e2 }) ClearCards(a);
+        p.X = 1;
+        p.Y = 1;
+        e1.X = 2;
+        e1.Y = 1;
+        e2.X = 3;
+        e2.Y = 1;
+        e1.Hp = 4;
+        e2.Hp = 4;
+        PutInSlot(s, p, 0, "strike");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Assert(e1.Alive == false, "first enemy dead");
+        Assert(e2.Alive, "second enemy alive");
+        Eq(s.Phase, Phases.RoundComplete, "round complete");
+        engine.StartNextTurn(s);
+
+        // Next turn: place Cleave? Only e2 remains and is 2 cells away. Move next to it and strike.
+        p.X = 2;
+        p.Y = 1;
+        p.Slots[0].Card = null;
+        PutInSlot(s, p, 0, "strike");
+        // Remove the first corpse so the test is simple.
+        s.Corpses.Clear();
+        events.Clear();
+        engine.EndTurn(s, events);
+        Eq(s.Phase, Phases.Won, "room won");
+        Assert(!events.Any(ev => ev.Key == "event.enemy_phase"), "no enemy phase after last enemy dies");
+        Eq(s.RewardChoices.Count, 3, "3 reward choices");
+        Eq(s.RewardChoices.Distinct().Count(), 3, "distinct choices");
+        Assert(s.RewardChoices.All(id => _baseData.CardsFile.RewardPool.Contains(id)), "choices from reward pool");
+        Assert(events.Any(ev => ev.Key == "event.win"), "win event");
+        Assert(!engine.EndTurn(s), "EndTurn rejected after win");
+        Assert(!engine.ChooseReward(s, -1), "invalid reward index rejected");
+        Assert(!engine.ChooseReward(s, 99), "invalid reward index rejected");
+        int discardBefore = p.Discard.Count;
+        string chosen = s.RewardChoices[1];
+        Assert(engine.ChooseReward(s, 1), "reward chosen");
+        Assert(s.RewardChosen, "reward marked chosen");
+        Eq(p.Discard.Count, discardBefore + 1, "reward added to run deck");
+        Eq(p.Discard[^1].DefId, chosen, "chosen card is in the deck");
+        Assert(!engine.ChooseReward(s, 0), "second reward rejected");
+
+        // Reward choice persists in save.
+        var restored = SaveSerializer.Deserialize(SaveSerializer.Serialize(s));
+        Eq(restored.Phase, Phases.Won, "won phase saved");
+        Eq(restored.RewardChosen, true, "reward chosen saved");
+        Eq(string.Join(",", restored.RewardChoices), string.Join(",", s.RewardChoices), "reward choices saved");
+    }
+
+    private static void LoseCondition()
+    {
+        var engine = Engine;
+        var s = SinglePlayerState(engine, 131);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 1;
+        p.Hp = 2;
+        e.X = 2;
+        e.Y = 1;
+        e.Slots[0].Card = NewCard(s, "claw");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Eq(p.Hp, 0, "health clamped at 0");
+        Assert(!p.Alive, "player dead");
+        Eq(s.Phase, Phases.Lost, "lost phase");
+        Assert(events.Any(ev => ev.Key == "event.lost"), "lost event");
+        Assert(!engine.EndTurn(s), "cannot end turn after loss");
+        Assert(!engine.PlaceCardFromHand(s, 0, 0), "cannot play cards after loss");
+        Eq(engine.PreviewTurn(s).Count, 0, "no preview after loss");
+    }
+
+    private static void SaveAndResume()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(2024);
+        var p = PlayerOf(s);
+        // Place a card, end the round (no enemies in reach, but enemy phase happens).
+        Assert(engine.PlaceCardFromHand(s, 0, 0), "place card");
+        engine.EndTurn(s);
+        Eq(s.Phase, Phases.RoundComplete, "round complete before save");
+        Eq(s.Turn, 1, "still turn 1 before next turn draw");
+        string saved = SaveSerializer.Serialize(s);
+        Assert(saved.Contains("\"saveVersion\": 1"), "versioned JSON");
+        Assert(saved.Contains("\"rngState\""), "random state saved");
+        Assert(saved.Contains("\"phase\": \"RoundComplete\""), "round boundary saved");
+
+        // Resume: load the last complete round and draw for the next turn.
+        var resumed = SaveSerializer.Deserialize(saved);
+        Eq(resumed.Phase, Phases.RoundComplete, "resumed phase");
+        engine.StartNextTurn(resumed);
+        // Uninterrupted continuation from the same saved state.
+        engine.StartNextTurn(s);
+        Eq(SaveSerializer.Serialize(resumed), SaveSerializer.Serialize(s), "resumed state equals uninterrupted state");
+
+        // A second save/resume cycle in the middle of play: exact same result.
+        var s2 = SaveSerializer.Deserialize(SaveSerializer.Serialize(s));
+        string mid = SaveSerializer.Serialize(s2);
+        engine.EndTurn(s);
+        engine.EndTurn(s2);
+        Eq(SaveSerializer.Serialize(s), SaveSerializer.Serialize(s2), "same outcome after resume, round 2");
+        Assert(mid != SaveSerializer.Serialize(s2), "state changed");
+
+        // Preview does not change the real RNG state.
+        engine.StartNextTurn(s);
+        ulong before = s.RngState;
+        engine.PreviewTurn(s);
+        Eq(s.RngState, before, "preview does not change the real RNG state");
+    }
+
+    private static void SaveVersion()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(303);
+        string path = Path.Combine(Path.GetTempPath(), "cardomancer_test_save_" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            SaveSerializer.SaveToFile(s, path);
+            var loaded = SaveSerializer.LoadFromFile(path);
+            Eq(SaveSerializer.Serialize(loaded), SaveSerializer.Serialize(s), "file roundtrip");
+            Eq(loaded.SaveVersion, 1, "version 1");
+            string bad = File.ReadAllText(path).Replace("\"saveVersion\": 1", "\"saveVersion\": 999");
+            bool threw = false;
+            try { SaveSerializer.Deserialize(bad); }
+            catch (InvalidDataException) { threw = true; }
+            Assert(threw, "unknown save version must fail");
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    private static void PreviewTurn()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(404);
+        var p = PlayerOf(s);
+        // Make the player able to hit an enemy this turn.
+        ClearCards(p);
+        p.X = 2;
+        p.Y = 2;
+        var enemy = s.Actors.First(a => a.Kind == ActorKinds.Enemy);
+        enemy.X = 3;
+        enemy.Y = 2;
+        PutInSlot(s, p, 0, "strike");
+        PutInSlot(s, p, 1, "strike");
+
+        string before = SaveSerializer.Serialize(s);
+        ulong rngBefore = s.RngState;
+        var previewEvents = engine.PreviewTurn(s);
+        Assert(previewEvents.Count > 0, "preview produces events");
+        Eq(SaveSerializer.Serialize(s), before, "preview does not change state");
+        Eq(s.RngState, rngBefore, "preview does not change random state");
+
+        // Actual End Turn + next turn draw gives the same events and state as the preview.
+        var actualEvents = new List<GameEvent>();
+        engine.EndTurn(s, actualEvents);
+        if (s.Phase == Phases.RoundComplete) engine.StartNextTurn(s, actualEvents);
+        Eq(string.Join("\n", previewEvents.Select(Format)), string.Join("\n", actualEvents.Select(Format)), "preview events match actual events");
+        Assert(SaveSerializer.Serialize(s) != before, "state changed after real turn");
+    }
+
+    private static string Format(GameEvent ev)
+    {
+        var loc = _loc;
+        return ev.Key + "|" + string.Join("|", ev.Args);
+    }
+
+    private static void DeckRequirements()
+    {
+        var deck = _baseData.CardsFile.StartingDeck;
+        bool Has(TargetRule rule, StepType step) =>
+            deck.Any(id => _baseData.Card(id).TargetRule == rule && _baseData.Card(id).Steps.Any(st => st.Type == step));
+        Assert(Has(TargetRule.NearestEnemy, StepType.Move), "starting movement card");
+        Assert(deck.Any(id =>
+        {
+            var d = _baseData.Card(id);
+            return d.TargetRule == TargetRule.NearestEnemy && d.Steps.Count == 1 && d.Steps[0].Type == StepType.Damage;
+        }), "starting single-target attack card");
+        Assert(deck.Any(id => _baseData.Card(id).TargetRule == TargetRule.Cleave && _baseData.Card(id).Steps.Any(st => st.Type == StepType.Damage)), "starting cleave card");
+        Assert(deck.Any(id => _baseData.Card(id).TargetRule == TargetRule.Self && _baseData.Card(id).Steps.Any(st => st.Type == StepType.Heal)), "starting healing potion card");
+        Assert(deck.Any(id => _baseData.Card(id).TargetRule == TargetRule.NearestCorpse && _baseData.Card(id).Steps.Any(st => st.Type == StepType.CorpseXp)), "starting corpse XP card");
+        Assert(deck.Any(id => _baseData.Card(id).Steps.Any(st => st.Type == StepType.EnhanceSlot && st.Enhancement == EnhancementType.Fire)), "fire sigil");
+        Assert(deck.Any(id => _baseData.Card(id).Steps.Any(st => st.Type == StepType.EnhanceSlot && st.Enhancement == EnhancementType.Shock)), "shock sigil");
+        Assert(deck.Any(id => _baseData.Card(id).Steps.Any(st => st.Type == StepType.EnhanceSlot && st.Enhancement == EnhancementType.Retrigger)), "retrigger sigil");
+    }
+}

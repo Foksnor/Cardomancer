@@ -1,0 +1,201 @@
+{
+  "cards": [
+    {
+      "id": "strike",
+      "nameKey": "card.strike.name",
+      "rarity": "Common",
+      "art": "damage",
+      "targetRule": "NearestEnemy",
+      "range": 1,
+      "steps": [ { "type": "Damage", "amount": 6 } ]
+    },
+    {
+      "id": "advance",
+      "nameKey": "card.advance.name",
+      "rarity": "Common",
+      "art": "move",
+      "targetRule": "NearestEnemy",
+      "range": 10,
+      "steps": [ { "type": "Move", "amount": 1 } ]
+    },
+    {
+      "id": "cleave",
+      "nameKey": "card.cleave.name",
+      "rarity": "Common",
+      "art": "cleave",
+      "targetRule": "Cleave",
+      "range": 1,
+      "steps": [ { "type": "Damage", "amount": 4 } ]
+    },
+    {
+      "id": "healing_potion",
+      "nameKey": "card.healing_potion.name",
+      "rarity": "Common",
+      "art": "heal",
+      "targetRule": "Self",
+      "range": 0,
+      "steps": [ { "type": "Heal", "amount": 8 } ]
+    },
+    {
+      "id": "grave_knowledge",
+      "nameKey": "card.grave_knowledge.name",
+      "rarity": "Common",
+      "art": "corpse",
+      "targetRule": "NearestCorpse",
+      "range": 1,
+      "steps": [ { "type": "CorpseXp", "amount": 4 } ]
+    },
+    {
+      "id": "flame_sigil",
+      "nameKey": "card.flame_sigil.name",
+      "rarity": "Common",
+      "art": "fire",
+      "targetRule": "OwnSlot",
+      "range": 0,
+      "steps": [ { "type": "EnhanceSlot", "amount": 1, "enhancement": "Fire" } ]
+    },
+    {
+      "id": "shock_sigil",
+      "nameKey": "card.shock_sigil.name",
+      "rarity": "Common",
+      "art": "shock",
+      "targetRule": "OwnSlot",
+      "range": 0,
+      "steps": [ { "type": "EnhanceSlot", "amount": 1, "enhancement": "Shock" } ]
+    },
+    {
+      "id": "echo_sigil",
+      "nameKey": "card.echo_sigil.name",
+      "rarity": "Common",
+      "art": "retrigger",
+      "targetRule": "OwnSlot",
+      "range": 0,
+      "steps": [ { "type": "EnhanceSlot", "amount": 1, "enhancement": "Retrigger" } ]
+    },
+    {
+      "id": "heavy_strike",
+      "nameKey": "card.heavy_strike.name",
+      "rarity": "Uncommon",
+      "art": "damage",
+      "targetRule": "NearestEnemy",
+      "range": 1,
+      "steps": [ { "type": "Damage", "amount": 9 } ]
+    },
+    {
+      "id": "firebrand",
+      "nameKey": "card.firebrand.name",
+      "rarity": "Uncommon",
+      "art": "fire",
+      "targetRule": "NearestEnemy",
+      "range": 1,
+      "steps": [
+        { "type": "Damage", "amount": 3 },
+        { "type": "EnhanceSlot", "amount": 1, "enhancement": "Fire" }
+      ]
+    },
+    {
+      "id": "greater_heal",
+      "nameKey": "card.greater_heal.name",
+      "rarity": "Uncommon",
+      "art": "heal",
+      "targetRule": "Self",
+      "range": 0,
+      "steps": [ { "type": "Heal", "amount": 12 } ]
+    },
+    {
+      "id": "tactician",
+      "nameKey": "card.tactician.name",
+      "rarity": "Uncommon",
+      "art": "draw",
+      "targetRule": "Self",
+      "range": 0,
+      "steps": [ { "type": "Draw", "amount": 2 } ]
+    },
+    {
+      "id": "corpse_shatter",
+      "nameKey": "card.corpse_shatter.name",
+      "rarity": "Uncommon",
+      "art": "corpse",
+      "targetRule": "NearestCorpse",
+      "range": 2,
+      "steps": [
+        { "type": "Damage", "amount": 1 },
+        { "type": "Draw", "amount": 1 }
+      ]
+    },
+    {
+      "id": "quick_step",
+      "nameKey": "card.quick_step.name",
+      "rarity": "Uncommon",
+      "art": "move",
+      "targetRule": "NearestEnemy",
+      "range": 10,
+      "steps": [ { "type": "Move", "amount": 2 } ]
+    },
+    {
+      "id": "wide_cleave",
+      "nameKey": "card.wide_cleave.name",
+      "rarity": "Rare",
+      "art": "cleave",
+      "targetRule": "Cleave",
+      "range": 2,
+      "steps": [ { "type": "Damage", "amount": 6 } ]
+    },
+    {
+      "id": "battle_trance",
+      "nameKey": "card.battle_trance.name",
+      "rarity": "Uncommon",
+      "art": "draw",
+      "targetRule": "Self",
+      "range": 0,
+      "steps": [
+        { "type": "Draw", "amount": 1 },
+        { "type": "Draw", "amount": 1 }
+      ]
+    },
+    {
+      "id": "claw",
+      "nameKey": "card.claw.name",
+      "rarity": "Common",
+      "art": "damage",
+      "targetRule": "NearestEnemy",
+      "range": 1,
+      "steps": [ { "type": "Damage", "amount": 2 } ]
+    },
+    {
+      "id": "shamble",
+      "nameKey": "card.shamble.name",
+      "rarity": "Common",
+      "art": "move",
+      "targetRule": "NearestEnemy",
+      "range": 10,
+      "steps": [ { "type": "Move", "amount": 1 } ]
+    }
+  ],
+  "startingDeck": [
+    "strike", "strike", "strike", "strike",
+    "advance", "advance",
+    "cleave",
+    "healing_potion",
+    "grave_knowledge",
+    "flame_sigil", "shock_sigil", "echo_sigil"
+  ],
+  "enemyTemplates": {
+    "ghoul": {
+      "nameKey": "actor.ghoul.name",
+      "art": "enemy",
+      "hp": 9,
+      "deck": ["claw", "claw", "claw", "shamble", "shamble", "shamble", "shamble"]
+    },
+    "carrion_ghoul": {
+      "nameKey": "actor.carrion_ghoul.name",
+      "art": "enemy",
+      "hp": 7,
+      "deck": ["claw", "claw", "shamble", "shamble", "shamble", "shamble", "shamble"]
+    }
+  },
+  "rewardPool": [
+    "heavy_strike", "firebrand", "greater_heal", "tactician",
+    "corpse_shatter", "quick_step", "wide_cleave", "battle_trance"
+  ]
+}

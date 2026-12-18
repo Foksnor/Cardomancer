@@ -1,0 +1,25 @@
+{
+  "gridWidth": 6,
+  "gridHeight": 6,
+  "slots": 4,
+  "baseDraw": 7,
+  "enemyMoveToward": 2,
+  "rewardChoices": 3,
+  "maxEnhanceCharges": 9,
+  "enhancements": {
+    "fireBonusDamage": 2,
+    "shockDamage": 3
+  },
+  "player": {
+    "id": "player",
+    "nameKey": "actor.knevelaar.name",
+    "art": "player",
+    "hp": 40,
+    "x": 0,
+    "y": 2
+  },
+  "enemies": [
+    { "id": "enemy_1", "template": "ghoul", "x": 3, "y": 2 },
+    { "id": "enemy_2", "template": "carrion_ghoul", "x": 4, "y": 3 }
+  ]
+}
