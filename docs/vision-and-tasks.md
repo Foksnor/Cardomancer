@@ -81,7 +81,7 @@ The rooms in the current build are temporary. The real game is one long, continu
 - Keep the work inside the scope of the issue. Do not change rules or text that the issue does not ask about.
 - Keep the tooltip style, number badges, the `{0:singular|plural}` formatter, the animations and the drag behaviour unless the issue asks to change them.
 - Add headless tests for rule changes. Build with 0 warnings and 0 errors.
-- Push to `main` and report the commit and what you checked.
+- Every change goes through a pull request to `main`. Never push to `main` directly. Follow `CODING_STANDARDS.md` and `docs/agents/workflow.md`, and report the PR and what you checked.
 - When a decision is about taste, art, balance or story, ask Laurens instead of guessing.
 
 ## Task list

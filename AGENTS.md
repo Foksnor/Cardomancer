@@ -20,7 +20,8 @@ The build must have 0 warnings and 0 errors. Keep `core/src/` free of Godot type
 - Stay in the scope of the issue. Do not change rules, text, data or visuals the issue does not ask about.
 - Keep the tooltip style, number badges, the `{0:singular|plural}` formatter, the animations and the drag behaviour unless the issue asks to change them.
 - Add headless tests for rule changes.
-- Push to `main` and report the commit hash and what you checked.
+- Follow `CODING_STANDARDS.md`.
+- Every change goes through a pull request to `main`. Never push to `main` directly. Make a branch `agent/<short-topic>`, open a PR with the GitHub API and `GITHUB_TOKEN`, and report the PR. A separate reviewer and playtester must pass before greenlight. See `docs/agents/workflow.md`.
 - Ask Laurens for taste, art, balance or story decisions. Do not guess.
 
 ## Agent skills
