@@ -58,7 +58,7 @@ public partial class SlotView : Control
     private System.Action<CardView>? _onUnhover;
 
     private float _glow;
-    private Color _glowColor = new("#e0b341");
+    private Color _glowColor = HeideStyle.Ochre;
     private Tween? _glowTween;
     private Tween? _scaleTween;
 
@@ -81,11 +81,12 @@ public partial class SlotView : Control
         MouseFilter = MouseFilterEnum.Ignore;
         PivotOffset = SlotSize * 0.5f;
 
-        _slotLabel = new Label { Text = loc.T("ui.slot_number", slotIndex + 1), Position = new Vector2(100, 4), Size = new Vector2(52, 14), MouseFilter = MouseFilterEnum.Ignore, HorizontalAlignment = HorizontalAlignment.Center };
-        _slotLabel.AddThemeFontSizeOverride("font_size", 9);
-        _slotLabel.AddThemeColorOverride("font_color", new Color("#8b97a8"));
+        _slotLabel = new Label { Text = loc.T("ui.slot_number", slotIndex + 1), Position = new Vector2(100, 6), Size = new Vector2(52, 16), MouseFilter = MouseFilterEnum.Ignore, HorizontalAlignment = HorizontalAlignment.Center };
+        _slotLabel.AddThemeFontOverride("font", HeideStyle.BodyBold);
+        _slotLabel.AddThemeFontSizeOverride("font_size", 10);
+        _slotLabel.AddThemeColorOverride("font_color", HeideStyle.Mist);
 
-        _enhanceIcon = new TextureRect { Position = new Vector2(119, 36), Size = new Vector2(14, 14), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
+        _enhanceIcon = new TextureRect { Position = new Vector2(118, 38), Size = new Vector2(16, 16), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
         _enhanceLabel = new Label
         {
             Position = new Vector2(99, 53),
@@ -94,7 +95,8 @@ public partial class SlotView : Control
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        _enhanceLabel.AddThemeFontSizeOverride("font_size", 8);
+        _enhanceLabel.AddThemeFontOverride("font", HeideStyle.BodyBold);
+        _enhanceLabel.AddThemeFontSizeOverride("font_size", 9);
 
         _cardClip = new Control
         {
@@ -267,6 +269,7 @@ public partial class SlotView : Control
         if (enhancement != null)
         {
             _enhanceIcon.Texture = IconLibrary.Get(IconLibrary.EnhancementName(enhancement));
+            _enhanceIcon.Modulate = EnhancementColor(enhancement.Value);
             _enhanceIcon.Visible = true;
             string name = _loc.T("enhancement." + enhancement.Value.ToString().ToLowerInvariant());
             _enhanceLabel.Text = $"{name} {_loc.T("ui.charges", charges)}";
@@ -276,7 +279,7 @@ public partial class SlotView : Control
         {
             _enhanceIcon.Visible = false;
             _enhanceLabel.Text = _loc.T("ui.no_enhancement");
-            _enhanceLabel.AddThemeColorOverride("font_color", new Color("#5f6b7c"));
+            _enhanceLabel.AddThemeColorOverride("font_color", HeideStyle.WithAlpha(HeideStyle.MistDim, 0.75f));
         }
         QueueRedraw();
     }
@@ -285,9 +288,9 @@ public partial class SlotView : Control
     {
         return type switch
         {
-            EnhancementType.Fire => new Color("#ff8a4c"),
-            EnhancementType.Shock => new Color("#f2d35c"),
-            EnhancementType.Retrigger => new Color("#b79cff"),
+            EnhancementType.Fire => new Color("#e8925a"),
+            EnhancementType.Shock => new Color("#ebcc72"),
+            EnhancementType.Retrigger => new Color("#b49be0"),
             _ => Colors.White
         };
     }
@@ -338,27 +341,36 @@ public partial class SlotView : Control
         if (drag > 0.001f || drop > 0.001f)
         {
             float glow = Mathf.Max(drag * 0.85f, drop);
-            DrawRect(bay.Grow(2f), WithAlpha(Anim.SlotGlowColor, Anim.SlotGlowOuterAlpha * glow), false, 6f);
-            DrawRect(bay.Grow(1f), WithAlpha(Anim.SlotDropColor, Anim.SlotGlowInnerAlpha * glow), false, 3f);
-            DrawRect(bay, WithAlpha(Anim.SlotDropColor, (Anim.SlotGlowFillAlpha + (Anim.SlotDropFillAlpha - Anim.SlotGlowFillAlpha) * drop) * glow));
+            HeideStyle.StrokeRound(this, bay.Grow(3f), 14f, WithAlpha(Anim.SlotGlowColor, Anim.SlotGlowOuterAlpha * glow), 7f);
+            HeideStyle.StrokeRound(this, bay.Grow(1f), 12f, WithAlpha(Anim.SlotDropColor, Anim.SlotGlowInnerAlpha * glow), 3f);
+            HeideStyle.FillRound(this, bay, 11f, WithAlpha(Anim.SlotDropColor, (Anim.SlotGlowFillAlpha + (Anim.SlotDropFillAlpha - Anim.SlotGlowFillAlpha) * drop) * glow));
         }
 
-        DrawRect(bay, Anim.SlotBayColor);
-        DrawRect(new Rect2(bay.Position.X + 1f, bay.Position.Y + 1f, bay.Size.X - 2f, 5f), new Color(0.02f, 0.03f, 0.05f, 0.55f));
+        // A painted niche cut into the peat panel.
+        HeideStyle.FillRound(this, bay, 11f, Anim.SlotBayColor);
+        HeideStyle.FillRound(this, bay.Grow(-2f), 9.5f, new Color(0.16f, 0.14f, 0.17f, 0.55f));
+        HeideStyle.FillRound(this, bay, 11f, new Color(Anim.SlotBayColor, 0.55f));
+        HeideStyle.FillRound(this, new Rect2(bay.Position.X + 4f, bay.Position.Y + 2f, bay.Size.X - 8f, 10f), 6f, new Color(0.04f, 0.03f, 0.05f, 0.5f));
 
         if (_glow > 0.001f)
         {
-            DrawRect(bay, WithAlpha(_glowColor, _glow * Anim.SlotPulseFillAlpha));
-            DrawRect(bay.Grow(1f), WithAlpha(_glowColor, _glow * Anim.SlotPulseBorderAlpha), false, 2f + 2f * _glow);
+            HeideStyle.FillRound(this, bay, 11f, WithAlpha(_glowColor, _glow * Anim.SlotPulseFillAlpha));
+            HeideStyle.StrokeRound(this, bay.Grow(1f), 12f, WithAlpha(_glowColor, _glow * Anim.SlotPulseBorderAlpha), 2f + 2f * _glow);
         }
 
         Color border = _dropHighlight ? Anim.SlotDropColor : Anim.SlotBorderColor;
-        DrawRect(bay, border, false, _dropHighlight ? 2.5f : 1f);
+        HeideStyle.StrokeRound(this, bay, 11f, border, _dropHighlight ? 2.6f : 1.6f);
+        HeideStyle.StitchedFrame(this, bay.Grow(-6f), WithAlpha(_def != null ? HeideStyle.Ochre : HeideStyle.MistDim, 0.5f), 5f, 4f, 1.3f);
+
+        // Stitched guide lines in the side column.
+        HeideStyle.Stitches(this, new Vector2(100f, 25f), new Vector2(152f, 25f), HeideStyle.WithAlpha(HeideStyle.Ochre, 0.4f), 4f, 4f, 1.2f);
+        HeideStyle.Stitches(this, new Vector2(101f, 28f), new Vector2(101f, 114f), HeideStyle.WithAlpha(HeideStyle.MistDim, 0.22f), 4f, 4f, 1.2f);
 
         if (_def == null && _text != null)
         {
-            var font = ThemeDB.FallbackFont;
-            DrawString(font, new Vector2(bay.Position.X, bay.Position.Y + bay.Size.Y * 0.5f + 4f),
+            Vector2 center = new(bay.Position.X + bay.Size.X * 0.5f, bay.Position.Y + bay.Size.Y * 0.5f - 8f);
+            HeideStyle.HeatherSprig(this, center + new Vector2(0f, 14f), 24f, HeideStyle.WithAlpha(HeideStyle.MossLight, 0.55f), HeideStyle.WithAlpha(HeideStyle.HeatherLight, 0.7f), 1.6f);
+            DrawString(HeideStyle.BodyBold, new Vector2(bay.Position.X, bay.Position.Y + bay.Size.Y * 0.5f + 26f),
                 _loc.T("ui.empty_slot"), HorizontalAlignment.Center, bay.Size.X, 10, Anim.SlotEmptyTextColor);
         }
     }

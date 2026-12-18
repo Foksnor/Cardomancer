@@ -9,9 +9,11 @@ namespace Cardomancer.Game;
 
 public partial class GameRoot : Control
 {
-    private static readonly Color TextColor = new("#e6edf5");
-    private static readonly Color MutedColor = new("#9aa7b8");
-    private static readonly Color GoldColor = new("#e0b341");
+    private static readonly Color TextColor = HeideStyle.Bone;
+    private static readonly Color MutedColor = HeideStyle.Mist;
+    private static readonly Color GoldColor = HeideStyle.Ochre;
+
+    private enum ButtonKind { Peat, Primary, Heather, Moss }
 
     private const float HandLeft = 326f;
     private const float HandRight = 1092f;
@@ -28,6 +30,7 @@ public partial class GameRoot : Control
 
     private SubViewport _viewport = null!;
     private RoomView _room = null!;
+    private HudPlate _hudPlate = null!;
     private Label _hudLabel = null!;
     private Label _statusLabel = null!;
     private readonly SlotView[] _slotViews = new SlotView[4];
@@ -130,10 +133,10 @@ public partial class GameRoot : Control
 
     private void BuildUi()
     {
-        var bg = new ColorRect { Color = new Color("#0b1018"), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
-        AddChild(bg);
+        AddChild(new ColorRect { Color = HeideStyle.PeatDeep, Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore });
+        AddChild(new HeathBackdrop { Name = "HeathBackdrop" });
 
-        // Top: angled 3D test room in a SubViewport.
+        // Top: paper-cut heath backdrop behind the angled 3D board in a transparent SubViewport.
         var svc = new SubViewportContainer { Position = new Vector2(0, 0), Size = new Vector2(1280, 412), Stretch = true, MouseFilter = MouseFilterEnum.Ignore };
         AddChild(svc);
         _viewport = new SubViewport
@@ -142,26 +145,29 @@ public partial class GameRoot : Control
             OwnWorld3D = true,
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
             HandleInputLocally = false,
-            TransparentBg = false
+            TransparentBg = true
         };
         svc.AddChild(_viewport);
         _room = new RoomView { Name = "Room3D" };
         _viewport.AddChild(_room);
 
-        // Divider and bottom 2D UI panel.
-        AddChild(new ColorRect { Color = new Color("#2c3a52"), Position = new Vector2(0, 412), Size = new Vector2(1280, 2), MouseFilter = MouseFilterEnum.Ignore });
-        AddChild(new ColorRect { Color = new Color("#121926"), Position = new Vector2(0, 414), Size = new Vector2(1280, 306), MouseFilter = MouseFilterEnum.Ignore });
+        // Bottom paper-cut panel that holds the slots, hand and buttons.
+        AddChild(new HeathPanel { Name = "HeathPanel" });
 
-        // HUD over the room.
-        _hudLabel = new Label { Position = new Vector2(14, 8), Size = new Vector2(900, 26), MouseFilter = MouseFilterEnum.Ignore };
-        _hudLabel.AddThemeFontSizeOverride("font_size", 16);
+        // HUD plate over the room.
+        _hudPlate = new HudPlate();
+        AddChild(_hudPlate);
+        _hudLabel = new Label { Position = new Vector2(30, 13), Size = new Vector2(380, 26), MouseFilter = MouseFilterEnum.Ignore };
+        _hudLabel.AddThemeFontOverride("font", HeideStyle.BodyBold);
+        _hudLabel.AddThemeFontSizeOverride("font_size", 17);
         _hudLabel.AddThemeColorOverride("font_color", TextColor);
-        _hudLabel.AddThemeColorOverride("font_outline_color", new Color("#070a10"));
+        _hudLabel.AddThemeColorOverride("font_outline_color", HeideStyle.PeatDeep);
         _hudLabel.AddThemeConstantOverride("outline_size", 6);
         AddChild(_hudLabel);
 
         // Active slots on the left.
-        var slotsTitle = new Label { Text = _loc.T("ui.slots"), Position = new Vector2(16, 416), Size = new Vector2(300, 20), MouseFilter = MouseFilterEnum.Ignore };
+        var slotsTitle = new Label { Text = _loc.T("ui.slots"), Position = new Vector2(16, 416), Size = new Vector2(300, 18), MouseFilter = MouseFilterEnum.Ignore };
+        slotsTitle.AddThemeFontOverride("font", HeideStyle.BodyBold);
         slotsTitle.AddThemeFontSizeOverride("font_size", 12);
         slotsTitle.AddThemeColorOverride("font_color", MutedColor);
         AddChild(slotsTitle);
@@ -176,8 +182,9 @@ public partial class GameRoot : Control
         }
 
         // Status/hint line and hand area.
-        _statusLabel = new Label { Position = new Vector2(326, 418), Size = new Vector2(772, 36), MouseFilter = MouseFilterEnum.Ignore, AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        _statusLabel.AddThemeFontSizeOverride("font_size", 13);
+        _statusLabel = new Label { Position = new Vector2(326, 427), Size = new Vector2(772, 36), MouseFilter = MouseFilterEnum.Ignore, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        _statusLabel.AddThemeFontOverride("font", HeideStyle.Body);
+        _statusLabel.AddThemeFontSizeOverride("font_size", 14);
         _statusLabel.AddThemeColorOverride("font_color", MutedColor);
         AddChild(_statusLabel);
 
@@ -185,27 +192,35 @@ public partial class GameRoot : Control
         AddChild(_handArea);
 
         // End Turn and Preview Turn on the right.
-        _endTurnBtn = MakeButton(_loc.T("ui.end_turn"), new Vector2(160, 56));
+        _endTurnBtn = MakeButton(_loc.T("ui.end_turn"), new Vector2(160, 56), ButtonKind.Primary);
         _endTurnBtn.Position = new Vector2(1104, 520);
-        _endTurnBtn.AddThemeFontSizeOverride("font_size", 17);
+        _endTurnBtn.AddThemeFontSizeOverride("font_size", 19);
         _endTurnBtn.Pressed += OnEndTurnPressed;
         AddChild(_endTurnBtn);
 
-        _previewBtn = MakeButton(_loc.T("ui.preview_turn"), new Vector2(160, 44));
+        _previewBtn = MakeButton(_loc.T("ui.preview_turn"), new Vector2(160, 44), ButtonKind.Heather);
         _previewBtn.Position = new Vector2(1104, 584);
         _previewBtn.Pressed += OnPreviewPressed;
         AddChild(_previewBtn);
 
-        // Draw and discard counts in the bottom corners.
-        _drawBtn = MakeButton("", new Vector2(140, 30));
-        _drawBtn.Position = new Vector2(16, 686);
-        _drawBtn.AddThemeFontSizeOverride("font_size", 12);
+        // Draw and discard piles in the bottom corners, drawn as little card stacks.
+        _drawBtn = MakeButton("", new Vector2(140, 32), ButtonKind.Peat);
+        _drawBtn.Position = new Vector2(16, 684);
+        _drawBtn.Alignment = HorizontalAlignment.Right;
+        _drawBtn.AddThemeFontOverride("font", HeideStyle.BodyBold);
+        _drawBtn.AddThemeFontSizeOverride("font_size", 13);
+        var drawArt = new PileArt { IsDraw = true, Position = new Vector2(10, 3) };
+        _drawBtn.AddChild(drawArt);
         _drawBtn.Pressed += () => OpenPile(draw: true);
         AddChild(_drawBtn);
 
-        _discardBtn = MakeButton("", new Vector2(160, 30));
-        _discardBtn.Position = new Vector2(1104, 686);
-        _discardBtn.AddThemeFontSizeOverride("font_size", 12);
+        _discardBtn = MakeButton("", new Vector2(160, 32), ButtonKind.Peat);
+        _discardBtn.Position = new Vector2(1104, 684);
+        _discardBtn.Alignment = HorizontalAlignment.Right;
+        _discardBtn.AddThemeFontOverride("font", HeideStyle.BodyBold);
+        _discardBtn.AddThemeFontSizeOverride("font_size", 13);
+        var discardArt = new PileArt { IsDraw = false, Position = new Vector2(10, 3) };
+        _discardBtn.AddChild(discardArt);
         _discardBtn.Pressed += () => OpenPile(draw: false);
         AddChild(_discardBtn);
 
@@ -224,7 +239,7 @@ public partial class GameRoot : Control
         BuildTooltip();
     }
 
-    private Button MakeButton(string text, Vector2 minSize)
+    private Button MakeButton(string text, Vector2 minSize, ButtonKind kind = ButtonKind.Peat)
     {
         var button = new Button
         {
@@ -233,32 +248,45 @@ public partial class GameRoot : Control
             Size = minSize,
             MouseDefaultCursorShape = CursorShape.PointingHand
         };
+        button.AddThemeFontOverride("font", HeideStyle.BodyBold);
         button.AddThemeFontSizeOverride("font_size", 15);
-        button.AddThemeColorOverride("font_color", TextColor);
-        button.AddThemeColorOverride("font_hover_color", Colors.White);
-        button.AddThemeColorOverride("font_disabled_color", new Color("#5f6b7c"));
-        button.AddThemeStyleboxOverride("normal", ButtonStyle(new Color("#26324a"), new Color("#3c4d6b")));
-        button.AddThemeStyleboxOverride("hover", ButtonStyle(new Color("#334563"), new Color("#6b85ad")));
-        button.AddThemeStyleboxOverride("pressed", ButtonStyle(new Color("#1d2739"), new Color("#6b85ad")));
-        button.AddThemeStyleboxOverride("disabled", ButtonStyle(new Color("#1a2130"), new Color("#2a3446")));
-        button.AddThemeStyleboxOverride("focus", ButtonStyle(new Color("#26324a"), GoldColor));
+        Color textColor = kind == ButtonKind.Primary ? HeideStyle.Ink : TextColor;
+        button.AddThemeColorOverride("font_color", textColor);
+        button.AddThemeColorOverride("font_hover_color", kind == ButtonKind.Primary ? HeideStyle.Ink : Colors.White);
+        button.AddThemeColorOverride("font_pressed_color", kind == ButtonKind.Primary ? HeideStyle.Ink : Colors.White);
+        button.AddThemeColorOverride("font_disabled_color", new Color(0.6f, 0.65f, 0.62f, 0.55f));
+        (Color bg, Color bgHover, Color bgDown, Color edge) = kind switch
+        {
+            ButtonKind.Primary => (HeideStyle.Ochre, HeideStyle.OchreLight, HeideStyle.OchreDeep, HeideStyle.OchreLight),
+            ButtonKind.Heather => (HeideStyle.Heather, new Color("#8d72aa"), HeideStyle.HeatherDeep, HeideStyle.HeatherLight),
+            ButtonKind.Moss => (HeideStyle.Moss, new Color("#6f8c63"), HeideStyle.MossDeep, HeideStyle.MossLight),
+            _ => (HeideStyle.PanelRaised, new Color("#3c363c"), HeideStyle.PeatDeep, HeideStyle.PeatLight)
+        };
+        button.AddThemeStyleboxOverride("normal", ButtonStyle(bg, edge, kind == ButtonKind.Primary ? 2.2f : 1.8f));
+        button.AddThemeStyleboxOverride("hover", ButtonStyle(bgHover, HeideStyle.OchreLight, 2.2f));
+        button.AddThemeStyleboxOverride("pressed", ButtonStyle(bgDown, HeideStyle.OchreLight, 2f));
+        button.AddThemeStyleboxOverride("disabled", ButtonStyle(new Color("#2a262b"), new Color("#463f45"), 1.4f));
+        button.AddThemeStyleboxOverride("focus", ButtonStyle(bg, HeideStyle.OchreLight, 2.4f));
         return button;
     }
 
-    private static StyleBoxFlat ButtonStyle(Color bg, Color border)
+    private static StyleBoxFlat ButtonStyle(Color bg, Color border, float borderWidth)
     {
         return new StyleBoxFlat
         {
             BgColor = bg,
             BorderColor = border,
-            BorderWidthLeft = 1,
-            BorderWidthRight = 1,
-            BorderWidthTop = 1,
-            BorderWidthBottom = 1,
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4,
+            BorderWidthLeft = (int)Mathf.Round(borderWidth),
+            BorderWidthRight = (int)Mathf.Round(borderWidth),
+            BorderWidthTop = (int)Mathf.Round(borderWidth),
+            BorderWidthBottom = (int)Mathf.Round(borderWidth) + 1,
+            CornerRadiusTopLeft = 10,
+            CornerRadiusTopRight = 10,
+            CornerRadiusBottomLeft = 10,
+            CornerRadiusBottomRight = 10,
+            ShadowColor = new Color(0.04f, 0.03f, 0.05f, 0.32f),
+            ShadowSize = 3,
+            ShadowOffset = new Vector2(0f, 2f),
             ContentMarginLeft = 8,
             ContentMarginRight = 8,
             ContentMarginTop = 4,
@@ -270,16 +298,19 @@ public partial class GameRoot : Control
     {
         return new StyleBoxFlat
         {
-            BgColor = new Color("#141b29"),
-            BorderColor = new Color("#33435e"),
+            BgColor = new Color(0.15f, 0.13f, 0.16f, 0.98f),
+            BorderColor = HeideStyle.Ochre,
             BorderWidthLeft = 2,
             BorderWidthRight = 2,
             BorderWidthTop = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
+            BorderWidthBottom = 3,
+            CornerRadiusTopLeft = 16,
+            CornerRadiusTopRight = 16,
+            CornerRadiusBottomLeft = 16,
+            CornerRadiusBottomRight = 16,
+            ShadowColor = new Color(0.03f, 0.02f, 0.04f, 0.5f),
+            ShadowSize = 14,
+            ShadowOffset = new Vector2(0f, 5f),
             ContentMarginLeft = 18,
             ContentMarginRight = 18,
             ContentMarginTop = 14,
@@ -290,7 +321,7 @@ public partial class GameRoot : Control
     private (Control root, VBoxContainer box) CreateOverlay(Vector2 panelPos, Vector2 panelSize)
     {
         var root = new Control { Visible = false, Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
-        var dim = new ColorRect { Color = new Color(0.02f, 0.03f, 0.05f, 0.8f), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
+        var dim = new ColorRect { Color = new Color(0.09f, 0.07f, 0.12f, 0.78f), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
         root.AddChild(dim);
 
         var panel = new PanelContainer { Position = panelPos, Size = panelSize };
@@ -305,9 +336,10 @@ public partial class GameRoot : Control
         return (root, box);
     }
 
-    private Label MakeLabel(string text, int fontSize, Color color, bool wrap = false, float minWidth = 0, HorizontalAlignment align = HorizontalAlignment.Left)
+    private Label MakeLabel(string text, int fontSize, Color color, bool wrap = false, float minWidth = 0, HorizontalAlignment align = HorizontalAlignment.Left, bool serif = false)
     {
         var label = new Label { Text = text, HorizontalAlignment = align };
+        label.AddThemeFontOverride("font", serif ? HeideStyle.TitleBold : HeideStyle.Body);
         label.AddThemeFontSizeOverride("font_size", fontSize);
         label.AddThemeColorOverride("font_color", color);
         if (wrap)
@@ -329,8 +361,8 @@ public partial class GameRoot : Control
 
     private void BuildTooltip()
     {
-        _tooltipBodyFont = ThemeDB.FallbackFont;
-        _tooltipBoldFont = TooltipStyle.CreateBoldFont(_tooltipBodyFont);
+        _tooltipBodyFont = HeideStyle.Body;
+        _tooltipBoldFont = HeideStyle.BodyBold;
         _tooltipTitleFont = TooltipStyle.CreateTitleFont();
 
         _tooltip = new TooltipPanel { Visible = false, MouseFilter = MouseFilterEnum.Ignore, ZIndex = 100 };
@@ -368,10 +400,10 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(60, 28), new Vector2(1160, 664));
         _pileOverlay = root;
 
-        _pileTitle = MakeLabel("", 20, TextColor);
+        _pileTitle = MakeLabel("", 23, GoldColor, serif: true);
         box.AddChild(_pileTitle);
 
-        _pileBanner = MakeLabel("", 12, MutedColor, wrap: true, minWidth: 1100);
+        _pileBanner = MakeLabel("", 13, MutedColor, wrap: true, minWidth: 1100);
         box.AddChild(_pileBanner);
 
         _pileScroll = new ScrollContainer
@@ -390,7 +422,7 @@ public partial class GameRoot : Control
         _pileScroll.AddChild(center);
 
         var returnRow = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var returnBtn = MakeButton(_loc.T("ui.return"), new Vector2(180, 38));
+        var returnBtn = MakeButton(_loc.T("ui.return"), new Vector2(180, 38), ButtonKind.Heather);
         returnBtn.Pressed += () =>
         {
             _pileOverlay.Visible = false;
@@ -405,8 +437,8 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(120, 40), new Vector2(1040, 640));
         _rewardOverlay = root;
 
-        box.AddChild(MakeLabel(_loc.T("ui.reward_title"), 24, GoldColor, align: HorizontalAlignment.Center));
-        box.AddChild(MakeLabel(_loc.T("ui.reward_hint"), 14, MutedColor, align: HorizontalAlignment.Center));
+        box.AddChild(MakeLabel(_loc.T("ui.reward_title"), 27, GoldColor, align: HorizontalAlignment.Center, serif: true));
+        box.AddChild(MakeLabel(_loc.T("ui.reward_hint"), 15, MutedColor, align: HorizontalAlignment.Center));
         var spacer = new Control { CustomMinimumSize = new Vector2(0, 10) };
         box.AddChild(spacer);
 
@@ -421,18 +453,18 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(340, 190), new Vector2(600, 340));
         _resultOverlay = root;
 
-        _resultTitle = MakeLabel("", 28, GoldColor, align: HorizontalAlignment.Center);
+        _resultTitle = MakeLabel("", 32, GoldColor, align: HorizontalAlignment.Center, serif: true);
         box.AddChild(_resultTitle);
         var spacer = new Control { CustomMinimumSize = new Vector2(0, 6) };
         box.AddChild(spacer);
-        _resultText = MakeLabel("", 15, TextColor, wrap: true, minWidth: 550, align: HorizontalAlignment.Center);
+        _resultText = MakeLabel("", 16, TextColor, wrap: true, minWidth: 550, align: HorizontalAlignment.Center);
         box.AddChild(_resultText);
         var fill = new Control { SizeFlagsVertical = SizeFlags.ExpandFill };
         box.AddChild(fill);
 
         var row = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(220, 46));
-        newRun.AddThemeFontSizeOverride("font_size", 17);
+        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(220, 46), ButtonKind.Primary);
+        newRun.AddThemeFontSizeOverride("font_size", 18);
         newRun.Pressed += StartNewRun;
         row.AddChild(newRun);
         box.AddChild(row);
@@ -443,21 +475,22 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(320, 100), new Vector2(640, 520));
         _startOverlay = root;
 
-        box.AddChild(MakeLabel(_loc.T("ui.title"), 40, GoldColor, align: HorizontalAlignment.Center));
+        box.AddChild(MakeLabel(_loc.T("ui.title"), 44, GoldColor, align: HorizontalAlignment.Center, serif: true));
         box.AddChild(MakeLabel(_loc.T("ui.subtitle"), 16, MutedColor, align: HorizontalAlignment.Center));
-        var spacer = new Control { CustomMinimumSize = new Vector2(0, 8) };
+        box.AddChild(new HeathEmblem());
+        var spacer = new Control { CustomMinimumSize = new Vector2(0, 4) };
         box.AddChild(spacer);
-        box.AddChild(MakeLabel(_loc.T("ui.start_hint"), 14, TextColor, wrap: true, minWidth: 590, align: HorizontalAlignment.Center));
+        box.AddChild(MakeLabel(_loc.T("ui.start_hint"), 15, TextColor, wrap: true, minWidth: 590, align: HorizontalAlignment.Center));
         var fill = new Control { SizeFlagsVertical = SizeFlags.ExpandFill };
         box.AddChild(fill);
 
-        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(320, 50));
-        newRun.AddThemeFontSizeOverride("font_size", 18);
+        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(320, 50), ButtonKind.Primary);
+        newRun.AddThemeFontSizeOverride("font_size", 19);
         newRun.Pressed += StartNewRun;
         box.AddChild(newRun);
 
-        _resumeBtn = MakeButton(_loc.T("ui.resume"), new Vector2(320, 50));
-        _resumeBtn.AddThemeFontSizeOverride("font_size", 18);
+        _resumeBtn = MakeButton(_loc.T("ui.resume"), new Vector2(320, 50), ButtonKind.Moss);
+        _resumeBtn.AddThemeFontSizeOverride("font_size", 19);
         _resumeBtn.Pressed += OnResumePressed;
         box.AddChild(_resumeBtn);
 
@@ -470,6 +503,8 @@ public partial class GameRoot : Control
     private void ShowStartOverlay()
     {
         HideOverlays();
+        _hudLabel.Visible = false;
+        _hudPlate.Visible = false;
         _startOverlay.Visible = true;
         RefreshResumeButton();
     }
@@ -861,7 +896,7 @@ public partial class GameRoot : Control
             {
                 var actor = FindActorByName(before, Arg(ev, 0));
                 if (actor != null)
-                    await _room.FlashActorAsync(actor.Id, new Color("#7dffa8"), Anim.HealFlash);
+                    await _room.FlashActorAsync(actor.Id, new Color("#bfe3a6"), Anim.HealFlash);
                 else
                     await WaitSeconds(Anim.HealFlash);
                 break;
@@ -968,13 +1003,13 @@ public partial class GameRoot : Control
             {
                 var target = _room.CellPosition(victimActor.X, victimActor.Y);
                 lunge = _room.LungeActorAsync(source.Id, target, Anim.AttackLungeOut, Anim.AttackLungeBack);
-                flash = _room.FlashActorAsync(victimActor.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                flash = _room.FlashActorAsync(victimActor.Id, new Color("#ffe0a6"), Anim.AttackHitFlash);
             }
             else if (victimCorpse != null)
             {
                 var target = _room.CellPosition(victimCorpse.X, victimCorpse.Y);
                 lunge = _room.LungeActorAsync(source.Id, target, Anim.AttackLungeOut, Anim.AttackLungeBack);
-                flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ffe0a6"), Anim.AttackHitFlash);
             }
         }
 
@@ -1030,12 +1065,12 @@ public partial class GameRoot : Control
                         if (victimActor != null)
                         {
                             lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimActor.X, victimActor.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
-                            flash = _room.FlashActorAsync(victimActor.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                            flash = _room.FlashActorAsync(victimActor.Id, new Color("#ffe0a6"), Anim.AttackHitFlash);
                         }
                         else if (victimCorpse != null)
                         {
                             lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimCorpse.X, victimCorpse.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
-                            flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                            flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ffe0a6"), Anim.AttackHitFlash);
                         }
                         await Task.WhenAll(lunge, flash);
                         double used = Math.Max(Anim.AttackLungeOut + Anim.AttackLungeBack, Anim.AttackHitFlash);
@@ -1062,7 +1097,7 @@ public partial class GameRoot : Control
                 {
                     CopyActor(snapActor, dispActor);
                     if (dispActor != null)
-                        await _room.FlashActorAsync(dispActor.Id, new Color("#7dffa8"), Anim.HealFlash);
+                        await _room.FlashActorAsync(dispActor.Id, new Color("#bfe3a6"), Anim.HealFlash);
                     SyncBoard(display, animate: true);
                     break;
                 }
@@ -2354,7 +2389,7 @@ public partial class GameRoot : Control
     {
         HideOverlays();
         _resultTitle.Text = _loc.T(cleared ? "ui.cleared_title" : "ui.lost_title");
-        _resultTitle.AddThemeColorOverride("font_color", cleared ? GoldColor : new Color("#f08a8a"));
+        _resultTitle.AddThemeColorOverride("font_color", cleared ? GoldColor : new Color("#e39a86"));
         if (cleared)
         {
             if (_state?.RewardChosenId != null)
@@ -2523,7 +2558,7 @@ public partial class GameRoot : Control
                     var entry = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
                     _tooltipExtraBox.AddChild(entry);
                     entry.Configure(reminders[i].Text, TooltipStyle.ExtraContentWidth, TooltipStyle.BannerFontSize,
-                        TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+                        TooltipStyle.ReminderTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
                 }
                 else
                 {
@@ -2540,7 +2575,7 @@ public partial class GameRoot : Control
                     var entry = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
                     row.AddChild(entry);
                     entry.Configure(reminders[i].Text, TooltipStyle.ReminderTextWidth, TooltipStyle.BannerFontSize,
-                        TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+                        TooltipStyle.ReminderTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
                     _tooltipExtraBox.AddChild(row);
                 }
             }
@@ -2686,11 +2721,14 @@ public partial class GameRoot : Control
         HideTooltip();
         ClearLiftImmediate();
         if (_state == null) return;
+        _hudLabel.Visible = true;
+        _hudPlate.Visible = true;
         var player = _engine.Player(_state);
         if (player == null) return;
 
         SyncBoard(_state, animate: false);
         SetCardHoverEnabled(!_inputLocked && !_dragging);
+        _statusLabel.AddThemeColorOverride("font_color", MutedColor);
         _statusLabel.Text = _state.Phase switch
         {
             Phases.Player => _loc.T("ui.drag_hint"),
