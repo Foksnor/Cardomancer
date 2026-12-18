@@ -5,7 +5,10 @@ using Godot;
 
 namespace Cardomancer.Game;
 
-/// <summary>All colors, fonts, and sizes for the card tooltip. Change the tooltip look here.</summary>
+/// <summary>
+/// Tooltip look for Het Register: the tooltip is a pinned parchment slip in iron-gall ink,
+/// with ink-stamp effect bands, wax-dab number badges and a stamped rarity footer.
+/// </summary>
 public static class TooltipStyle
 {
     // Panel.
@@ -16,81 +19,83 @@ public static class TooltipStyle
     public const float ReminderIconGap = 6f;
     public const float ReminderIconGlyphInset = 3f;
     public const float ReminderTextWidth = ExtraContentWidth - ReminderIconTileSize - ReminderIconGap;
-    public const float ReminderDividerHeight = 9f;
+    public const float ReminderDividerHeight = 11f;
     public const float ReminderDividerThickness = 1f;
-    public static readonly Color ReminderDividerColor = new(0.64f, 0.68f, 0.73f, 0.35f);
+    public static readonly Color ReminderDividerColor = new(0.42f, 0.33f, 0.22f, 0.45f);
+
     public const float PanelMarginX = 22f;
-    public const float PanelMarginTop = 18f;
-    public const float PanelMarginBottom = 34f;
+    public const float PanelMarginTop = 27f;
+    public const float PanelMarginBottom = 38f;
     public const float CornerChamfer = 14f;
     public const float BorderWidth = 3f;
     public const float GlowWidth = 8f;
-    public const float GlowAlpha = 0.24f;
-    public static readonly Color PanelBackground = new(0.027f, 0.039f, 0.059f, 0.97f);
-    public static readonly Color CommonOutline = new("#eef2f7");
-    public static readonly Color UncommonOutline = new("#49b87a");
-    public static readonly Color RareOutline = new("#3f8fd1");
+    public const float GlowAlpha = 0.20f;
+    public static readonly Color PanelBackground = new("#f2e5c6");
+    public static readonly Color CommonOutline = new("#8a6a3a");
+    public static readonly Color UncommonOutline = new("#3e6a85");
+    public static readonly Color RareOutline = new("#9a2f24");
 
     // Title.
-    public const int TitleFontSize = 23;
-    public static readonly string[] TitleFontNames = { "Georgia", "Times New Roman", "DejaVu Serif", "Liberation Serif", "serif" };
-    public static readonly Color TitleColor = new("#f5f7fa");
+    public const int TitleFontSize = 26;
+    public static readonly string[] TitleFontNames = { "IM Fell English SC", "Georgia", "Times New Roman", "DejaVu Serif", "serif" };
+    public static readonly Color TitleColor = new("#2c1e12");
 
     // Banner.
-    public const int BannerFontSize = 15;
-    public const float BannerIconTileSize = 22f;
+    public const int BannerFontSize = 16;
+    public const float BannerIconTileSize = 23f;
     public const float BannerIconGlyphInset = 4f;
-    public const float BannerCornerRadius = 12f;
-    public const float BannerPadLeft = 8f;
-    public const float BannerPadRight = 12f;
+    public const float BannerCornerRadius = 3f;
+    public const float BannerPadLeft = 7f;
+    public const float BannerPadRight = 11f;
     public const float BannerPadTop = 6f;
     public const float BannerPadBottom = 6f;
     public const float BannerIconGap = 8f;
     public const float BannerTextWidth = ContentWidth - BannerPadLeft - BannerIconTileSize - BannerIconGap - BannerPadRight;
-    public static readonly Color BannerTextColor = new("#f3f5f8");
-    public static readonly Color BannerGlyphColor = new("#11151b");
+    public static readonly Color BannerTextColor = new("#fbf3df");
 
-    // Banner colors by effect type.
-    public static readonly Color BannerDamage = new("#8f2030");
-    public static readonly Color BannerMove = new("#1f4f78");
-    public static readonly Color BannerHeal = new("#246e47");
-    public static readonly Color BannerDraw = new("#1f6675");
-    public static readonly Color BannerDiscard = new("#5a242b");
-    public static readonly Color BannerCorpse = new("#44555a");
-    public static readonly Color BannerFire = new("#b4531c");
-    public static readonly Color BannerShock = new("#8a7a1f");
-    public static readonly Color BannerRetrigger = new("#5c3f9c");
-    public static readonly Color BannerFallback = new("#2c3a52");
+    // Banner ink washes by effect type.
+    public static readonly Color BannerDamage = new("#92372b");
+    public static readonly Color BannerMove = new("#3e5f77");
+    public static readonly Color BannerHeal = new("#48654c");
+    public static readonly Color BannerDraw = new("#3b6266");
+    public static readonly Color BannerDiscard = new("#702d2f");
+    public static readonly Color BannerCorpse = new("#595143");
+    public static readonly Color BannerFire = new("#a04b25");
+    public static readonly Color BannerShock = new("#7e6624");
+    public static readonly Color BannerRetrigger = new("#5d476f");
+    public static readonly Color BannerFallback = new("#5a4a3a");
 
-    public static readonly Color TileDamage = new("#e4574f");
-    public static readonly Color TileMove = new("#3f8fd1");
-    public static readonly Color TileHeal = new("#3fae6d");
-    public static readonly Color TileDraw = new("#3f9bb8");
-    public static readonly Color TileDiscard = new("#c9484e");
-    public static readonly Color TileCorpse = new("#8e8a9e");
-    public static readonly Color TileFire = new("#f07a1f");
-    public static readonly Color TileShock = new("#e8c22a");
-    public static readonly Color TileRetrigger = new("#9a7ee0");
-    public static readonly Color TileFallback = new("#8b97a8");
+    // Stamp ink for the round effect seals.
+    public static readonly Color TileDamage = new("#a33b2c");
+    public static readonly Color TileMove = new("#3e6a86");
+    public static readonly Color TileHeal = new("#4e7352");
+    public static readonly Color TileDraw = new("#3e7076");
+    public static readonly Color TileDiscard = new("#8a3a3c");
+    public static readonly Color TileCorpse = new("#6d6656");
+    public static readonly Color TileFire = new("#b6592a");
+    public static readonly Color TileShock = new("#947622");
+    public static readonly Color TileRetrigger = new("#6e5586");
+    public static readonly Color TileFallback = new("#7a6852");
 
-    // Number badges and body text.
-    public static readonly Color BadgeFill = new("#f5f7fa");
-    public static readonly Color BadgeDigit = new("#101318");
-    public static readonly Color SecondaryTextColor = new("#a3adba");
-    public const int SecondaryFontSize = 13;
+    // Number badges (sealing-wax dabs with cream digits) and body text.
+    public static readonly Color BadgeFill = new("#9a2f24");
+    public static readonly Color BadgeDigit = new("#fdf5e2");
+    public static readonly Color SecondaryTextColor = new("#5a442d");
+    public static readonly Color ReminderTextColor = new("#33241a");
+    public const int SecondaryFontSize = 15;
 
-    // Footer pill.
+    // Footer stamp.
     public const int FooterFontSize = 13;
     public const float FooterHeight = 22f;
     public const float FooterPadX = 16f;
-    public const float FooterMinWidth = 74f;
-    public const float FooterBottomGap = 4f;
-    public static readonly Color FooterCommon = new("#6d7682");
-    public static readonly Color FooterUncommon = new("#2f8f5c");
-    public static readonly Color FooterRare = new("#2e6db4");
-    public static readonly Color FooterTextColor = new("#f2f5f9");
+    public const float FooterMinWidth = 78f;
+    public const float FooterBottomGap = 5f;
+    public static readonly Color FooterCommon = new("#7d5a22");
+    public static readonly Color FooterUncommon = new("#3e6178");
+    public static readonly Color FooterRare = new("#9a2f24");
+    public static readonly Color FooterTextColor = new("#fbf3df");
 
-    /// <summary>Panel outline color for a card rarity. Common cards get a light outline, rare cards a blue one.</summary>
+    /// <summary>Panel outline color for a card rarity: ochre for common, faded blue for uncommon, wax red for rare.</summary>
     public static Color OutlineColor(string rarity)
     {
         return (rarity ?? "").ToLowerInvariant() switch
@@ -151,8 +156,7 @@ public static class TooltipStyle
         };
     }
 
-    /// <summary>Words drawn in bold inside banner text. White text stays white; only the weight changes.</summary>
-    /// <summary>Tile color for a reminder entry icon. Uses the same tile colors as the effect banners.</summary>
+    /// <summary>Tile color for a reminder entry icon. Uses the same ink as the effect banners.</summary>
     public static Color ReminderIconTileColor(string term)
     {
         return term switch
@@ -178,25 +182,21 @@ public static class TooltipStyle
 
     public static Font CreateTitleFont()
     {
-        return new SystemFont
-        {
-            FontNames = TitleFontNames,
-            FontWeight = 700
-        };
+        return RegisterTheme.TitleFont;
     }
 
-    /// <summary>Bold weight for keywords and number digits. Uses the engine font with an embolden variation, so no asset is needed.</summary>
+    /// <summary>Bold weight for keywords. Uses an embolden variation on the shipped body font, so no extra asset is needed.</summary>
     public static Font CreateBoldFont(Font baseFont)
     {
         return new FontVariation
         {
             BaseFont = baseFont,
-            VariationEmbolden = 0.9f
+            VariationEmbolden = 0.72f
         };
     }
 }
 
-/// <summary>Thin muted horizontal line between two reminder entries in the side tooltip.</summary>
+/// <summary>Stitched ink line with a small red wax dot between two reminder entries in the side slip.</summary>
 public partial class TooltipDivider : Control
 {
     public TooltipDivider()
@@ -207,11 +207,17 @@ public partial class TooltipDivider : Control
     public override void _Draw()
     {
         float y = Mathf.Floor((Size.Y - TooltipStyle.ReminderDividerThickness) * 0.5f);
-        DrawRect(new Rect2(0f, y, Size.X, TooltipStyle.ReminderDividerThickness), TooltipStyle.ReminderDividerColor);
+        RegisterTheme.DrawDashedPolyline(this, new[]
+        {
+            new Vector2(3f, y), new Vector2(Size.X - 3f, y)
+        }, TooltipStyle.ReminderDividerColor, TooltipStyle.ReminderDividerThickness, 4f, 3.5f);
+        RegisterTheme.DrawDiamond(this, new Vector2(Size.X * 0.5f, y), 3.2f, new Color(RegisterTheme.WaxRed, 0.85f));
+        DrawCircle(new Vector2(3f, y), 1.6f, TooltipStyle.ReminderDividerColor);
+        DrawCircle(new Vector2(Size.X - 3f, y), 1.6f, TooltipStyle.ReminderDividerColor);
     }
 }
 
-/// <summary>One colored effect banner: rounded bar, bright icon tile on the left, wrapped effect text.</summary>
+/// <summary>One ink-wash effect band: square stamp bar, round cream seal on the left, wrapped effect text.</summary>
 public partial class EffectBanner : PanelContainer
 {
     public void Configure(EffectStep step, TargetRule targetRule, string text, Font bodyFont, Font boldFont)
@@ -224,6 +230,11 @@ public partial class EffectBanner : PanelContainer
         var style = new StyleBoxFlat
         {
             BgColor = TooltipStyle.BannerColor(step.Type, step.Enhancement),
+            BorderColor = new Color(RegisterTheme.CreamText, 0.20f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
             CornerRadiusTopLeft = radius,
             CornerRadiusTopRight = radius,
             CornerRadiusBottomLeft = radius,
@@ -256,7 +267,7 @@ public partial class EffectBanner : PanelContainer
     }
 }
 
-/// <summary>A bright rounded icon tile with a dark glyph, like the effect icons in the reference tooltips.</summary>
+/// <summary>A cream round seal ringed in stamp ink with the effect glyph stamped inside.</summary>
 public partial class BannerIcon : Control
 {
     private Texture2D? _icon;
@@ -274,24 +285,19 @@ public partial class BannerIcon : Control
     public override void _Draw()
     {
         float s = Mathf.Min(Size.X, Size.Y);
+        Vector2 center = Size * 0.5f;
         var rect = new Rect2((Size.X - s) * 0.5f, (Size.Y - s) * 0.5f, s, s);
-        var style = new StyleBoxFlat
-        {
-            BgColor = _tileColor,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6
-        };
-        DrawStyleBox(style, rect);
+        DrawCircle(center + new Vector2(0.8f, 1.2f), s * 0.5f - 1.2f, new Color(0.07f, 0.05f, 0.03f, 0.28f));
+        DrawCircle(center, s * 0.5f - 1.4f, RegisterTheme.ParchmentLight);
+        DrawArc(center, s * 0.5f - 2.2f, 0, Mathf.Tau, 28, _tileColor, 1.8f, true);
         if (_icon != null)
-            DrawTextureRect(_icon, rect.Grow(-_glyphInset), false, TooltipStyle.BannerGlyphColor);
+            DrawTextureRect(_icon, rect.Grow(-_glyphInset), false, _tileColor.Darkened(0.22f));
     }
 }
 
 /// <summary>
-/// Wrapped tooltip text. Keywords are drawn in bold white and every number is drawn in a small white
-/// circle with a dark digit. Lines wrap inside the given width and the control reports its full height.
+/// Wrapped tooltip text. Keywords are drawn bold in iron-gall ink; every number sits in a small
+/// sealing-wax circle with a cream digit. Lines wrap inside the given width and the control reports its full height.
 /// </summary>
 public partial class TooltipText : Control
 {
@@ -317,7 +323,7 @@ public partial class TooltipText : Control
     }
 
     private const float BadgePadX = 2f;
-    private const float BadgeInnerPadX = 4f;
+    private const float BadgeInnerPadX = 4.5f;
 
     private readonly List<Word?> _items = new();
     private readonly List<Line> _lines = new();
@@ -340,18 +346,23 @@ public partial class TooltipText : Control
         _boldKeywords = boldKeywords;
         _font = bodyFont;
         _boldFont = boldFont;
-        _badgeDiameter = Mathf.Ceil(fontSize * 1.20f);
+        _badgeDiameter = Mathf.Ceil(fontSize * 1.16f);
         int badgeRadius = (int)Mathf.Round(_badgeDiameter * 0.5f);
         _badgeStyle = new StyleBoxFlat
         {
             BgColor = TooltipStyle.BadgeFill,
+            BorderColor = TooltipStyle.BadgeFill.Darkened(0.35f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
             CornerRadiusTopLeft = badgeRadius,
             CornerRadiusTopRight = badgeRadius,
             CornerRadiusBottomLeft = badgeRadius,
             CornerRadiusBottomRight = badgeRadius,
             AntiAliasing = true
         };
-        _lineHeight = Mathf.Ceil(Mathf.Max(fontSize * 1.42f, _badgeDiameter + 3f));
+        _lineHeight = Mathf.Ceil(Mathf.Max(fontSize * 1.42f, _badgeDiameter + 4f));
         _spaceWidth = Mathf.Max(3f, Mathf.Ceil(_font.GetStringSize(" ", HorizontalAlignment.Left, -1, fontSize).X));
         Parse(text);
         Layout();
@@ -503,7 +514,7 @@ public partial class TooltipText : Control
     }
 }
 
-/// <summary>Dark chamfered tooltip panel with a bold rarity outline and a centered footer pill.</summary>
+/// <summary>Parchment slip pinned with a wax dab, outlined in the rarity ink and stamped with a footer seal.</summary>
 public partial class TooltipPanel : PanelContainer
 {
     private Color _border = TooltipStyle.CommonOutline;
@@ -526,50 +537,68 @@ public partial class TooltipPanel : PanelContainer
         float h = Size.Y;
         if (w <= 0f || h <= 0f) return;
 
-        float inset = TooltipStyle.BorderWidth * 0.5f + 1f;
-        float c = Mathf.Min(TooltipStyle.CornerChamfer, Mathf.Min(w, h) * 0.3f);
-        Vector2[] outline =
+        const int seed = 4242;
+        const float inset = 2.2f;
+        var body = new Rect2(inset, inset, w - inset * 2f, h - inset * 2f);
+
+        // Paper shadow and a soft rarity-ink halo.
+        RegisterTheme.DrawDeckled(this, new Rect2(3.5f, 4.5f, w - 6.5f, h - 6.5f), new Color(0.06f, 0.04f, 0.02f, 0.34f), seed, 2.2f, 9f);
+        RegisterTheme.DrawDeckledOutline(this, body.Grow(2f), new Color(_border, TooltipStyle.GlowAlpha), TooltipStyle.GlowWidth, seed, 1.8f, 10f);
+        RegisterTheme.DrawDeckled(this, body, TooltipStyle.PanelBackground, seed, 1.8f, 10f);
+
+        // Old paper aging: edge tint, foxing and a faint fold line.
+        DrawRect(new Rect2(6, 5, w - 12, 9), new Color(RegisterTheme.OchreDark, 0.10f));
+        DrawRect(new Rect2(6, h - 34, w - 12, 26), new Color(RegisterTheme.OchreDark, 0.055f));
+        DrawLine(new Vector2(14, Mathf.Round(h * 0.44f)), new Vector2(w - 14, Mathf.Round(h * 0.44f)), new Color(RegisterTheme.Ink, 0.055f), 1f);
+        RegisterTheme.DrawPaperSpecks(this, new Rect2(9, 9, w - 18, h - 18), 733, 46, new Color(RegisterTheme.InkSoft, 0.14f), 1.5f);
+
+        // Inner rule and deckled rarity outline.
+        DrawRect(new Rect2(8.5f, 8.5f, w - 17f, h - 17f), new Color(RegisterTheme.Ink, 0.20f), false, 1f);
+        RegisterTheme.DrawDeckledOutline(this, body, _border, 2.6f, seed, 1.8f, 10f);
+
+        // Folded corner hint at the lower right.
+        DrawColoredPolygon(new[]
         {
-            new(inset + c, inset), new(w - inset - c, inset),
-            new(w - inset, inset + c), new(w - inset, h - inset - c),
-            new(w - inset - c, h - inset), new(inset + c, h - inset),
-            new(inset, h - inset - c), new(inset, inset + c)
-        };
+            new Vector2(w - 22f, h - 9f), new Vector2(w - 9f, h - 22f), new Vector2(w - 9f, h - 9f)
+        }, new Color(RegisterTheme.OchreDark, 0.22f));
+        DrawLine(new Vector2(w - 22f, h - 9f), new Vector2(w - 9f, h - 22f), new Color(RegisterTheme.Ink, 0.35f), 1f);
 
-        // Soft outer glow, then panel fill, then the bold chamfered outline.
-        DrawPolyline(Closed(outline), new Color(_border, TooltipStyle.GlowAlpha), TooltipStyle.GlowWidth, true);
-        DrawColoredPolygon(outline, TooltipStyle.PanelBackground);
-        DrawPolyline(Closed(outline), _border, TooltipStyle.BorderWidth, true);
+        // Sealing-wax dab pin at the top centre.
+        RegisterTheme.DrawWaxSeal(this, new Vector2(w * 0.5f, 8.5f), 6f, RegisterTheme.WaxRed, markCount: 1, seed: 17);
 
-        // Footer pill centered on the bottom edge.
+        // Stamped rarity footer.
         if (!string.IsNullOrEmpty(_footerText) && _footerFont != null)
         {
             Vector2 textSize = _footerFont.GetStringSize(_footerText, HorizontalAlignment.Left, -1, TooltipStyle.FooterFontSize);
             float pillW = Mathf.Max(TooltipStyle.FooterMinWidth, Mathf.Ceil(textSize.X) + TooltipStyle.FooterPadX * 2f);
             float pillH = TooltipStyle.FooterHeight;
             float px = Mathf.Round((w - pillW) * 0.5f);
-            float py = h - pillH - TooltipStyle.FooterBottomGap;
-            int radius = (int)(pillH * 0.5f);
-            var pillStyle = new StyleBoxFlat
+            float py = h - pillH - TooltipStyle.FooterBottomGap - 3f;
+            DrawStyleBox(new StyleBoxFlat
+            {
+                BgColor = new Color(0.06f, 0.04f, 0.02f, 0.30f),
+                CornerRadiusTopLeft = 3,
+                CornerRadiusTopRight = 3,
+                CornerRadiusBottomLeft = 3,
+                CornerRadiusBottomRight = 3
+            }, new Rect2(px + 1f, py + 1.5f, pillW, pillH));
+            DrawStyleBox(new StyleBoxFlat
             {
                 BgColor = _footerColor,
-                CornerRadiusTopLeft = radius,
-                CornerRadiusTopRight = radius,
-                CornerRadiusBottomLeft = radius,
-                CornerRadiusBottomRight = radius
-            };
-            DrawStyleBox(pillStyle, new Rect2(px, py, pillW, pillH));
+                BorderColor = _footerColor.Darkened(0.35f),
+                BorderWidthLeft = 1,
+                BorderWidthRight = 1,
+                BorderWidthTop = 1,
+                BorderWidthBottom = 1,
+                CornerRadiusTopLeft = 3,
+                CornerRadiusTopRight = 3,
+                CornerRadiusBottomLeft = 3,
+                CornerRadiusBottomRight = 3
+            }, new Rect2(px, py, pillW, pillH));
+            DrawRect(new Rect2(px + 2.5f, py + 2.5f, pillW - 5f, pillH - 5f), new Color(RegisterTheme.CreamText, 0.28f), false, 1f);
             float tx = px + (pillW - textSize.X) * 0.5f;
             float ty = py + pillH * 0.5f + (_footerFont.GetAscent(TooltipStyle.FooterFontSize) - _footerFont.GetDescent(TooltipStyle.FooterFontSize)) * 0.5f - 0.5f;
             DrawString(_footerFont, new Vector2(tx, ty), _footerText, HorizontalAlignment.Left, -1, TooltipStyle.FooterFontSize, TooltipStyle.FooterTextColor);
         }
-    }
-
-    private static Vector2[] Closed(Vector2[] points)
-    {
-        var closed = new Vector2[points.Length + 1];
-        Array.Copy(points, closed, points.Length);
-        closed[^1] = points[0];
-        return closed;
     }
 }
