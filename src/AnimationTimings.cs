@@ -31,11 +31,11 @@ public static class Anim
     public const double SlotHoverTime = 0.12; // Slotted card slides out and in on hover.
     public const float SlotHoverSlide = 8f;   // Pixels the slotted card slides up on hover.
     public const double SlotGlowTime = 0.12;  // Slot glow fades in and out while dragging.
-    public static readonly Color SlotBayColor = new("#0c111a");
-    public static readonly Color SlotBorderColor = new("#2c3a52");
-    public static readonly Color SlotEmptyTextColor = new("#67758a");
-    public static readonly Color SlotGlowColor = new("#e0b341");
-    public static readonly Color SlotDropColor = new("#f4d27a");
+    public static readonly Color SlotBayColor = new("#e7d5ab");
+    public static readonly Color SlotBorderColor = new("#6b5237");
+    public static readonly Color SlotEmptyTextColor = new("#7a6248");
+    public static readonly Color SlotGlowColor = new("#b07a2c");
+    public static readonly Color SlotDropColor = new("#a33227");
     public const float SlotGlowOuterAlpha = 0.22f;
     public const float SlotGlowInnerAlpha = 0.55f;
     public const float SlotGlowFillAlpha = 0.08f;
@@ -67,6 +67,7 @@ public static class Anim
     public const float DrawArcLift = 190f;          // Upward curve of a card flying from the draw pile.
     public const float PileEndScale = 0.20f;        // Card size when it reaches or leaves a pile.
     public const float PileFadeAlpha = 0.5f;        // Card opacity at the draw pile before it fades in.
+    public const float CardBackFlipAt = 0.64f;      // Part of a draw flight where the card back turns to its face.
 
     // Dragging a card with the mouse.
     public const double DragFollow = 24.0;    // Higher is snappier. Card follows the mouse.
@@ -85,8 +86,8 @@ public static class Anim
     public const float CardHoverHaloWidth = 6f;
     public const float CardHoverHaloAlpha = 0.30f;
     public const float CardHoverInnerAlpha = 0.65f;
-    public static readonly Color CardHoverColor = new("#f4d27a");
-    public static readonly Color CardHoverInnerColor = new("#fff3c9");
+    public static readonly Color CardHoverColor = new("#d7a743");
+    public static readonly Color CardHoverInnerColor = new("#fff0c4");
 
     // Tooltips.
     public const float TooltipGap = 10f;         // Space between the hovered card and the tooltip.
