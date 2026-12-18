@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 72">
+  <defs>
+    <linearGradient id="gilt" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9b0"/><stop offset="0.55" stop-color="#d7b064"/><stop offset="1" stop-color="#8b6631"/></linearGradient>
+  </defs>
+  <g fill="none" stroke="url(#gilt)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M64 66 L64 22 M64 42 C52 40 42 34 36 24 M64 42 C76 40 86 34 92 24"/>
+    <path d="M64 24 C54 16 48 10 40 6 M64 24 C58 14 56 8 54 3 M64 24 C74 16 80 10 88 6 M64 24 C70 14 72 8 74 3"/>
+    <path d="M50 22 C42 16 32 14 24 16 M50 22 C44 24 38 28 34 34 M78 22 C86 16 96 14 104 16 M78 22 C84 24 90 28 94 34"/>
+    <path d="M48 16 C42 8 34 6 28 8 M80 16 C86 8 94 6 100 8"/>
+  </g>
+  <path d="M64 52 C58 52 54 56 55 63 L59 66 L64 64 L69 66 L73 63 C74 56 70 52 64 52 Z" fill="url(#gilt)"/>
+  <circle cx="60" cy="59" r="1.6" fill="#1a0e0a"/><circle cx="68" cy="59" r="1.6" fill="#1a0e0a"/>
+  <path d="M34 70 L94 70" stroke="#c9a45c" stroke-width="1.4"/>
+  <path d="M64 67 l3 3 -3 3 -3 -3 z" fill="url(#gilt)"/>
+</svg>

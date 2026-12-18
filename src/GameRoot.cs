@@ -9,9 +9,11 @@ namespace Cardomancer.Game;
 
 public partial class GameRoot : Control
 {
-    private static readonly Color TextColor = new("#e6edf5");
-    private static readonly Color MutedColor = new("#9aa7b8");
-    private static readonly Color GoldColor = new("#e0b341");
+    private static readonly Color TextColor = Kerk.Ivory;
+    private static readonly Color MutedColor = Kerk.Muted;
+    private static readonly Color GoldColor = Kerk.Gold;
+
+    private enum ButtonKind { Oak, Ember, Violet }
 
     private const float HandLeft = 326f;
     private const float HandRight = 1092f;
@@ -130,10 +132,25 @@ public partial class GameRoot : Control
 
     private void BuildUi()
     {
-        var bg = new ColorRect { Color = new Color("#0b1018"), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
+        var bg = new ColorRect { Color = Kerk.Ink, Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
         AddChild(bg);
 
-        // Top: angled 3D test room in a SubViewport.
+        // Candlelit cathedral nave painted behind the transparent 3D board.
+        if (ResourceLoader.Exists("res://assets/textures/nave_backdrop.svg"))
+        {
+            var nave = new TextureRect
+            {
+                Texture = GD.Load<Texture2D>("res://assets/textures/nave_backdrop.svg"),
+                Position = Vector2.Zero,
+                Size = new Vector2(1280, 412),
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.Scale,
+                MouseFilter = MouseFilterEnum.Ignore
+            };
+            AddChild(nave);
+        }
+
+        // Top: angled 3D board and actors in a transparent SubViewport over the nave.
         var svc = new SubViewportContainer { Position = new Vector2(0, 0), Size = new Vector2(1280, 412), Stretch = true, MouseFilter = MouseFilterEnum.Ignore };
         AddChild(svc);
         _viewport = new SubViewport
@@ -142,28 +159,29 @@ public partial class GameRoot : Control
             OwnWorld3D = true,
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
             HandleInputLocally = false,
-            TransparentBg = false
+            TransparentBg = true
         };
         svc.AddChild(_viewport);
         _room = new RoomView { Name = "Room3D" };
         _viewport.AddChild(_room);
 
-        // Divider and bottom 2D UI panel.
-        AddChild(new ColorRect { Color = new Color("#2c3a52"), Position = new Vector2(0, 412), Size = new Vector2(1280, 2), MouseFilter = MouseFilterEnum.Ignore });
-        AddChild(new ColorRect { Color = new Color("#121926"), Position = new Vector2(0, 414), Size = new Vector2(1280, 306), MouseFilter = MouseFilterEnum.Ignore });
+        // Carved oak console, gilt moulding, niches and the HUD plaque.
+        AddChild(new KerkChrome { MouseFilter = MouseFilterEnum.Ignore });
 
         // HUD over the room.
-        _hudLabel = new Label { Position = new Vector2(14, 8), Size = new Vector2(900, 26), MouseFilter = MouseFilterEnum.Ignore };
-        _hudLabel.AddThemeFontSizeOverride("font_size", 16);
-        _hudLabel.AddThemeColorOverride("font_color", TextColor);
-        _hudLabel.AddThemeColorOverride("font_outline_color", new Color("#070a10"));
+        _hudLabel = new Label { Position = new Vector2(26, 12), Size = new Vector2(430, 24), MouseFilter = MouseFilterEnum.Ignore };
+        _hudLabel.AddThemeFontOverride("font", Kerk.HeadingBold());
+        _hudLabel.AddThemeFontSizeOverride("font_size", 15);
+        _hudLabel.AddThemeColorOverride("font_color", Kerk.GoldBright);
+        _hudLabel.AddThemeColorOverride("font_outline_color", new Color("#0a0608"));
         _hudLabel.AddThemeConstantOverride("outline_size", 6);
         AddChild(_hudLabel);
 
         // Active slots on the left.
-        var slotsTitle = new Label { Text = _loc.T("ui.slots"), Position = new Vector2(16, 416), Size = new Vector2(300, 20), MouseFilter = MouseFilterEnum.Ignore };
-        slotsTitle.AddThemeFontSizeOverride("font_size", 12);
-        slotsTitle.AddThemeColorOverride("font_color", MutedColor);
+        var slotsTitle = new Label { Text = _loc.T("ui.slots"), Position = new Vector2(18, 419), Size = new Vector2(300, 18), MouseFilter = MouseFilterEnum.Ignore };
+        slotsTitle.AddThemeFontOverride("font", Kerk.HeadingBold());
+        slotsTitle.AddThemeFontSizeOverride("font_size", 11);
+        slotsTitle.AddThemeColorOverride("font_color", Kerk.Gold);
         AddChild(slotsTitle);
 
         for (int i = 0; i < 4; i++)
@@ -176,36 +194,47 @@ public partial class GameRoot : Control
         }
 
         // Status/hint line and hand area.
-        _statusLabel = new Label { Position = new Vector2(326, 418), Size = new Vector2(772, 36), MouseFilter = MouseFilterEnum.Ignore, AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        _statusLabel.AddThemeFontSizeOverride("font_size", 13);
-        _statusLabel.AddThemeColorOverride("font_color", MutedColor);
+        _statusLabel = new Label { Position = new Vector2(326, 420), Size = new Vector2(772, 40), MouseFilter = MouseFilterEnum.Ignore, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        _statusLabel.AddThemeFontOverride("font", Kerk.BodyBold());
+        _statusLabel.AddThemeFontSizeOverride("font_size", 15);
+        _statusLabel.AddThemeColorOverride("font_color", Kerk.Parchment);
+        _statusLabel.AddThemeColorOverride("font_outline_color", new Color(0.04f, 0.025f, 0.03f, 0.9f));
+        _statusLabel.AddThemeConstantOverride("outline_size", 4);
         AddChild(_statusLabel);
 
         _handArea = new Control { Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
         AddChild(_handArea);
 
         // End Turn and Preview Turn on the right.
-        _endTurnBtn = MakeButton(_loc.T("ui.end_turn"), new Vector2(160, 56));
+        _endTurnBtn = MakeButton(_loc.T("ui.end_turn"), new Vector2(160, 56), ButtonKind.Ember);
         _endTurnBtn.Position = new Vector2(1104, 520);
-        _endTurnBtn.AddThemeFontSizeOverride("font_size", 17);
+        _endTurnBtn.AddThemeFontSizeOverride("font_size", 16);
         _endTurnBtn.Pressed += OnEndTurnPressed;
         AddChild(_endTurnBtn);
 
-        _previewBtn = MakeButton(_loc.T("ui.preview_turn"), new Vector2(160, 44));
+        _previewBtn = MakeButton(_loc.T("ui.preview_turn"), new Vector2(160, 44), ButtonKind.Violet);
         _previewBtn.Position = new Vector2(1104, 584);
         _previewBtn.Pressed += OnPreviewPressed;
         AddChild(_previewBtn);
 
-        // Draw and discard counts in the bottom corners.
-        _drawBtn = MakeButton("", new Vector2(140, 30));
-        _drawBtn.Position = new Vector2(16, 686);
+        // Draw and discard piles in the bottom corners, each showing a gilt card back.
+        _drawBtn = MakeButton("", new Vector2(148, 30));
+        _drawBtn.Position = new Vector2(18, 684);
         _drawBtn.AddThemeFontSizeOverride("font_size", 12);
+        _drawBtn.Icon = IconLibrary.Get("card_back");
+        _drawBtn.ExpandIcon = true;
+        _drawBtn.AddThemeConstantOverride("icon_max_width", 21);
+        _drawBtn.AddThemeConstantOverride("h_separation", 6);
         _drawBtn.Pressed += () => OpenPile(draw: true);
         AddChild(_drawBtn);
 
-        _discardBtn = MakeButton("", new Vector2(160, 30));
-        _discardBtn.Position = new Vector2(1104, 686);
+        _discardBtn = MakeButton("", new Vector2(168, 30));
+        _discardBtn.Position = new Vector2(1096, 684);
         _discardBtn.AddThemeFontSizeOverride("font_size", 12);
+        _discardBtn.Icon = IconLibrary.Get("card_back");
+        _discardBtn.ExpandIcon = true;
+        _discardBtn.AddThemeConstantOverride("icon_max_width", 21);
+        _discardBtn.AddThemeConstantOverride("h_separation", 6);
         _discardBtn.Pressed += () => OpenPile(draw: false);
         AddChild(_discardBtn);
 
@@ -224,7 +253,7 @@ public partial class GameRoot : Control
         BuildTooltip();
     }
 
-    private Button MakeButton(string text, Vector2 minSize)
+    private Button MakeButton(string text, Vector2 minSize, ButtonKind kind = ButtonKind.Oak)
     {
         var button = new Button
         {
@@ -233,32 +262,44 @@ public partial class GameRoot : Control
             Size = minSize,
             MouseDefaultCursorShape = CursorShape.PointingHand
         };
-        button.AddThemeFontSizeOverride("font_size", 15);
-        button.AddThemeColorOverride("font_color", TextColor);
-        button.AddThemeColorOverride("font_hover_color", Colors.White);
-        button.AddThemeColorOverride("font_disabled_color", new Color("#5f6b7c"));
-        button.AddThemeStyleboxOverride("normal", ButtonStyle(new Color("#26324a"), new Color("#3c4d6b")));
-        button.AddThemeStyleboxOverride("hover", ButtonStyle(new Color("#334563"), new Color("#6b85ad")));
-        button.AddThemeStyleboxOverride("pressed", ButtonStyle(new Color("#1d2739"), new Color("#6b85ad")));
-        button.AddThemeStyleboxOverride("disabled", ButtonStyle(new Color("#1a2130"), new Color("#2a3446")));
-        button.AddThemeStyleboxOverride("focus", ButtonStyle(new Color("#26324a"), GoldColor));
+        Color bg = kind switch { ButtonKind.Ember => new Color("#5e1622"), ButtonKind.Violet => new Color("#33204d"), _ => new Color("#2a1a13") };
+        Color bgHover = kind switch { ButtonKind.Ember => new Color("#84202e"), ButtonKind.Violet => new Color("#482d6b"), _ => new Color("#40291d") };
+        Color bgPressed = kind switch { ButtonKind.Ember => new Color("#46101a"), ButtonKind.Violet => new Color("#261739"), _ => new Color("#1d120e") };
+        Color border = kind switch { ButtonKind.Ember => new Color("#d8ad5b"), ButtonKind.Violet => new Color("#b08ad8"), _ => new Color("#9a7640") };
+        button.AddThemeFontOverride("font", Kerk.HeadingBold());
+        button.AddThemeFontSizeOverride("font_size", 14);
+        button.AddThemeColorOverride("font_color", Kerk.Ivory);
+        button.AddThemeColorOverride("font_hover_color", Kerk.GoldBright);
+        button.AddThemeColorOverride("font_pressed_color", Kerk.Gold);
+        button.AddThemeColorOverride("font_disabled_color", Kerk.Faint);
+        button.AddThemeColorOverride("icon_normal_color", Colors.White);
+        button.AddThemeColorOverride("icon_hover_color", Colors.White);
+        button.AddThemeColorOverride("icon_disabled_color", new Color(1f, 1f, 1f, 0.35f));
+        button.AddThemeStyleboxOverride("normal", ButtonStyle(bg, border, 2, 3f));
+        button.AddThemeStyleboxOverride("hover", ButtonStyle(bgHover, Kerk.GoldBright, 2, 5f));
+        button.AddThemeStyleboxOverride("pressed", ButtonStyle(bgPressed, Kerk.GoldBright, 2, 1f));
+        button.AddThemeStyleboxOverride("disabled", ButtonStyle(new Color("#1a1311"), new Color("#4a3828"), 1, 0f));
+        button.AddThemeStyleboxOverride("focus", ButtonStyle(new Color(0, 0, 0, 0), Kerk.GoldBright, 2, 0f));
         return button;
     }
 
-    private static StyleBoxFlat ButtonStyle(Color bg, Color border)
+    private static StyleBoxFlat ButtonStyle(Color bg, Color border, int borderWidth, float shadow)
     {
         return new StyleBoxFlat
         {
             BgColor = bg,
             BorderColor = border,
-            BorderWidthLeft = 1,
-            BorderWidthRight = 1,
-            BorderWidthTop = 1,
-            BorderWidthBottom = 1,
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4,
+            BorderWidthLeft = borderWidth,
+            BorderWidthRight = borderWidth,
+            BorderWidthTop = borderWidth,
+            BorderWidthBottom = borderWidth,
+            CornerRadiusTopLeft = 3,
+            CornerRadiusTopRight = 3,
+            CornerRadiusBottomLeft = 3,
+            CornerRadiusBottomRight = 3,
+            ShadowColor = new Color(0f, 0f, 0f, 0.55f),
+            ShadowSize = (int)shadow,
+            ShadowOffset = new Vector2(0f, 2f),
             ContentMarginLeft = 8,
             ContentMarginRight = 8,
             ContentMarginTop = 4,
@@ -270,27 +311,30 @@ public partial class GameRoot : Control
     {
         return new StyleBoxFlat
         {
-            BgColor = new Color("#141b29"),
-            BorderColor = new Color("#33435e"),
+            BgColor = new Color("#17100e"),
+            BorderColor = Kerk.Brass,
             BorderWidthLeft = 2,
             BorderWidthRight = 2,
             BorderWidthTop = 2,
             BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 18,
-            ContentMarginRight = 18,
-            ContentMarginTop = 14,
-            ContentMarginBottom = 14
+            CornerRadiusTopLeft = 5,
+            CornerRadiusTopRight = 5,
+            CornerRadiusBottomLeft = 5,
+            CornerRadiusBottomRight = 5,
+            ShadowColor = new Color(0f, 0f, 0f, 0.72f),
+            ShadowSize = 18,
+            ShadowOffset = new Vector2(0f, 6f),
+            ContentMarginLeft = 22,
+            ContentMarginRight = 22,
+            ContentMarginTop = 16,
+            ContentMarginBottom = 16
         };
     }
 
     private (Control root, VBoxContainer box) CreateOverlay(Vector2 panelPos, Vector2 panelSize)
     {
         var root = new Control { Visible = false, Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
-        var dim = new ColorRect { Color = new Color(0.02f, 0.03f, 0.05f, 0.8f), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
+        var dim = new ColorRect { Color = new Color(0.035f, 0.02f, 0.035f, 0.84f), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
         root.AddChild(dim);
 
         var panel = new PanelContainer { Position = panelPos, Size = panelSize };
@@ -305,9 +349,10 @@ public partial class GameRoot : Control
         return (root, box);
     }
 
-    private Label MakeLabel(string text, int fontSize, Color color, bool wrap = false, float minWidth = 0, HorizontalAlignment align = HorizontalAlignment.Left)
+    private Label MakeLabel(string text, int fontSize, Color color, bool wrap = false, float minWidth = 0, HorizontalAlignment align = HorizontalAlignment.Left, Font? font = null)
     {
         var label = new Label { Text = text, HorizontalAlignment = align };
+        label.AddThemeFontOverride("font", font ?? Kerk.Body());
         label.AddThemeFontSizeOverride("font_size", fontSize);
         label.AddThemeColorOverride("font_color", color);
         if (wrap)
@@ -329,7 +374,7 @@ public partial class GameRoot : Control
 
     private void BuildTooltip()
     {
-        _tooltipBodyFont = ThemeDB.FallbackFont;
+        _tooltipBodyFont = Kerk.Body();
         _tooltipBoldFont = TooltipStyle.CreateBoldFont(_tooltipBodyFont);
         _tooltipTitleFont = TooltipStyle.CreateTitleFont();
 
@@ -368,10 +413,10 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(60, 28), new Vector2(1160, 664));
         _pileOverlay = root;
 
-        _pileTitle = MakeLabel("", 20, TextColor);
+        _pileTitle = MakeLabel("", 30, GoldColor, font: Kerk.Title());
         box.AddChild(_pileTitle);
 
-        _pileBanner = MakeLabel("", 12, MutedColor, wrap: true, minWidth: 1100);
+        _pileBanner = MakeLabel("", 15, Kerk.Parchment, wrap: true, minWidth: 1100);
         box.AddChild(_pileBanner);
 
         _pileScroll = new ScrollContainer
@@ -405,9 +450,12 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(120, 40), new Vector2(1040, 640));
         _rewardOverlay = root;
 
-        box.AddChild(MakeLabel(_loc.T("ui.reward_title"), 24, GoldColor, align: HorizontalAlignment.Center));
-        box.AddChild(MakeLabel(_loc.T("ui.reward_hint"), 14, MutedColor, align: HorizontalAlignment.Center));
-        var spacer = new Control { CustomMinimumSize = new Vector2(0, 10) };
+        box.AddChild(MakeLabel(_loc.T("ui.reward_title"), 34, GoldColor, align: HorizontalAlignment.Center, font: Kerk.Title()));
+        box.AddChild(MakeLabel(_loc.T("ui.reward_hint"), 16, Kerk.Parchment, align: HorizontalAlignment.Center, font: Kerk.BodyBold()));
+        var rewardRule = new CenterContainer();
+        rewardRule.AddChild(new TooltipDivider { CustomMinimumSize = new Vector2(420, 14) });
+        box.AddChild(rewardRule);
+        var spacer = new Control { CustomMinimumSize = new Vector2(0, 6) };
         box.AddChild(spacer);
 
         var center = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
@@ -421,18 +469,21 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(340, 190), new Vector2(600, 340));
         _resultOverlay = root;
 
-        _resultTitle = MakeLabel("", 28, GoldColor, align: HorizontalAlignment.Center);
+        _resultTitle = MakeLabel("", 40, GoldColor, align: HorizontalAlignment.Center, font: Kerk.Title());
         box.AddChild(_resultTitle);
-        var spacer = new Control { CustomMinimumSize = new Vector2(0, 6) };
+        var resultRule = new CenterContainer();
+        resultRule.AddChild(new TooltipDivider { CustomMinimumSize = new Vector2(360, 14) });
+        box.AddChild(resultRule);
+        var spacer = new Control { CustomMinimumSize = new Vector2(0, 2) };
         box.AddChild(spacer);
-        _resultText = MakeLabel("", 15, TextColor, wrap: true, minWidth: 550, align: HorizontalAlignment.Center);
+        _resultText = MakeLabel("", 17, Kerk.Ivory, wrap: true, minWidth: 550, align: HorizontalAlignment.Center);
         box.AddChild(_resultText);
         var fill = new Control { SizeFlagsVertical = SizeFlags.ExpandFill };
         box.AddChild(fill);
 
         var row = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(220, 46));
-        newRun.AddThemeFontSizeOverride("font_size", 17);
+        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(220, 46), ButtonKind.Ember);
+        newRun.AddThemeFontSizeOverride("font_size", 16);
         newRun.Pressed += StartNewRun;
         row.AddChild(newRun);
         box.AddChild(row);
@@ -443,25 +494,35 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(320, 100), new Vector2(640, 520));
         _startOverlay = root;
 
-        box.AddChild(MakeLabel(_loc.T("ui.title"), 40, GoldColor, align: HorizontalAlignment.Center));
-        box.AddChild(MakeLabel(_loc.T("ui.subtitle"), 16, MutedColor, align: HorizontalAlignment.Center));
-        var spacer = new Control { CustomMinimumSize = new Vector2(0, 8) };
-        box.AddChild(spacer);
-        box.AddChild(MakeLabel(_loc.T("ui.start_hint"), 14, TextColor, wrap: true, minWidth: 590, align: HorizontalAlignment.Center));
+        var crest = new TextureRect
+        {
+            Texture = IconLibrary.Get("buck"),
+            CustomMinimumSize = new Vector2(0, 62),
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        box.AddChild(crest);
+        box.AddChild(MakeLabel(_loc.T("ui.title"), 56, GoldColor, align: HorizontalAlignment.Center, font: Kerk.Title()));
+        box.AddChild(MakeLabel(_loc.T("ui.subtitle"), 16, Kerk.Parchment, align: HorizontalAlignment.Center, font: Kerk.HeadingBold()));
+        var startRule = new CenterContainer();
+        startRule.AddChild(new TooltipDivider { CustomMinimumSize = new Vector2(360, 16) });
+        box.AddChild(startRule);
+        box.AddChild(MakeLabel(_loc.T("ui.start_hint"), 16, Kerk.Ivory, wrap: true, minWidth: 590, align: HorizontalAlignment.Center));
         var fill = new Control { SizeFlagsVertical = SizeFlags.ExpandFill };
         box.AddChild(fill);
 
-        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(320, 50));
-        newRun.AddThemeFontSizeOverride("font_size", 18);
+        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(320, 50), ButtonKind.Ember);
+        newRun.AddThemeFontSizeOverride("font_size", 16);
         newRun.Pressed += StartNewRun;
         box.AddChild(newRun);
 
-        _resumeBtn = MakeButton(_loc.T("ui.resume"), new Vector2(320, 50));
-        _resumeBtn.AddThemeFontSizeOverride("font_size", 18);
+        _resumeBtn = MakeButton(_loc.T("ui.resume"), new Vector2(320, 50), ButtonKind.Oak);
+        _resumeBtn.AddThemeFontSizeOverride("font_size", 16);
         _resumeBtn.Pressed += OnResumePressed;
         box.AddChild(_resumeBtn);
 
-        _startError = MakeLabel("", 12, new Color("#f08a8a"), wrap: true, minWidth: 590, align: HorizontalAlignment.Center);
+        _startError = MakeLabel("", 13, new Color("#f08a8a"), wrap: true, minWidth: 590, align: HorizontalAlignment.Center);
         box.AddChild(_startError);
     }
 
@@ -801,6 +862,7 @@ public partial class GameRoot : Control
         string text = _loc.T(ev.Key, ev.Args.Cast<object?>().ToArray());
         if (preview) text = _loc.T("ui.preview_prefix") + " " + text;
         _statusLabel.Text = text;
+        _statusLabel.AddThemeColorOverride("font_color", preview ? Kerk.GoldBright : Kerk.Parchment);
     }
 
     private async Task PlaySequentialFrameAsync(GameState before, AnimFrame frame, bool preview)
@@ -2698,6 +2760,7 @@ public partial class GameRoot : Control
             Phases.Lost => _loc.T("ui.status_phase_lost"),
             _ => ""
         };
+        _statusLabel.AddThemeColorOverride("font_color", Kerk.Parchment);
     }
 
     /// <summary>Draws a state (real or animation snapshot) into the HUD, slots, hand and room.</summary>
