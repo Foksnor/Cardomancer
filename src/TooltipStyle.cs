@@ -321,11 +321,6 @@ public partial class TooltipText : Control
         _badgeStyle = new StyleBoxFlat
         {
             BgColor = TooltipStyle.BadgeFill,
-            BorderColor = new Color(0f, 0f, 0f, 0.55f),
-            BorderWidthLeft = 1,
-            BorderWidthRight = 1,
-            BorderWidthTop = 1,
-            BorderWidthBottom = 1,
             CornerRadiusTopLeft = badgeRadius,
             CornerRadiusTopRight = badgeRadius,
             CornerRadiusBottomLeft = badgeRadius,

@@ -2529,17 +2529,81 @@ public partial class GameRoot : Control
         else
         {
             _tooltipExtra.Visible = false;
-            _tooltip.Position = PlaceTooltip(anchor, size);
+            _tooltip.Position = PlaceTooltipPair(anchor, size, null, out _);
         }
         _tooltip.QueueRedraw();
     }
 
     /// <summary>
-    /// Places the main tooltip and the reminder side panel next to each other on one side of the card.
-    /// Picks the right side first, then the left. If neither side fits both, stacks the side panel with the main one.
+    /// Places the main tooltip centered above the card when it fits, else below the card, else beside it.
+    /// The side reminder panel sits next to the main tooltip, still on screen and off the hovered card.
     /// </summary>
-    private Vector2 PlaceTooltipPair(Rect2 anchor, Vector2 size, Vector2 extraSize, out Vector2 extraPos)
+    private Vector2 PlaceTooltipPair(Rect2 anchor, Vector2 size, Vector2? sideSize, out Vector2 extraPos)
     {
+        Vector2 screen = GetViewportRect().Size;
+        if (screen.X <= 0 || screen.Y <= 0) screen = new Vector2(1280, 720);
+        float gap = (float)Anim.TooltipGap;
+        float margin = (float)Anim.TooltipScreenMargin;
+        bool hasSide = sideSize.HasValue;
+        Vector2 side = sideSize ?? Vector2.Zero;
+        float pairHeight = Mathf.Max(size.Y, hasSide ? side.Y : 0f);
+
+        // Center the main tooltip above the card. Shift sideways only if it would leave the screen.
+        float maxMainX = Mathf.Max(margin, screen.X - margin - size.X);
+        float mainX = Mathf.Clamp(anchor.Position.X + (anchor.Size.X - size.X) * 0.5f, margin, maxMainX);
+
+        float aboveY = anchor.Position.Y - gap - pairHeight;
+        float belowY = anchor.Position.Y + anchor.Size.Y + gap;
+        float mainY;
+        float sideY;
+        if (aboveY >= margin)
+        {
+            // Above the card: align the bottoms of both panels to the card's top edge, so the hand row stays clear.
+            float bottom = anchor.Position.Y - gap;
+            mainY = bottom - size.Y;
+            sideY = bottom - side.Y;
+        }
+        else if (belowY + pairHeight <= screen.Y - margin)
+        {
+            // No room above: place the pair below the card.
+            mainY = belowY;
+            sideY = belowY;
+        }
+        else
+        {
+            // No room above or below: place the pair beside the card.
+            return PlaceTooltipBeside(anchor, size, sideSize, out extraPos);
+        }
+
+        if (hasSide)
+        {
+            // Side panel next to the main tooltip: right first, then left.
+            float rightX = mainX + size.X + gap;
+            float leftX = mainX - gap - side.X;
+            float maxSideX = Mathf.Max(margin, screen.X - margin - side.X);
+            float sideX;
+            if (rightX + side.X <= screen.X - margin) sideX = rightX;
+            else if (leftX >= margin) sideX = leftX;
+            else sideX = Mathf.Clamp(rightX, margin, maxSideX);
+            sideY = Mathf.Clamp(sideY, margin, Mathf.Max(margin, screen.Y - margin - side.Y));
+            extraPos = new Vector2(sideX, sideY);
+        }
+        else
+        {
+            extraPos = Vector2.Zero;
+        }
+        return new Vector2(mainX, mainY);
+    }
+
+    /// <summary>Fallback when the pair fits neither above nor below the card: place it beside the card.</summary>
+    private Vector2 PlaceTooltipBeside(Rect2 anchor, Vector2 size, Vector2? sideSize, out Vector2 extraPos)
+    {
+        if (!sideSize.HasValue)
+        {
+            extraPos = Vector2.Zero;
+            return PlaceTooltip(anchor, size);
+        }
+        Vector2 side = sideSize.Value;
         Vector2 screen = GetViewportRect().Size;
         if (screen.X <= 0 || screen.Y <= 0) screen = new Vector2(1280, 720);
         float gap = (float)Anim.TooltipGap;
@@ -2553,26 +2617,26 @@ public partial class GameRoot : Control
 
         float rightStart = anchor.Position.X + anchor.Size.X + gap;
         float leftEnd = anchor.Position.X - gap;
-        bool fitsRight = rightStart + size.X + gap + extraSize.X <= screen.X - margin;
-        bool fitsLeft = leftEnd - size.X - gap - extraSize.X >= margin;
+        bool fitsRight = rightStart + size.X + gap + side.X <= screen.X - margin;
+        bool fitsLeft = leftEnd - size.X - gap - side.X >= margin;
 
         if (fitsRight || fitsLeft)
         {
             float mainX = fitsRight ? rightStart : leftEnd - size.X;
-            float extraX = fitsRight ? mainX + size.X + gap : mainX - gap - extraSize.X;
-            float extraY = Mathf.Clamp(y, margin, Mathf.Max(margin, screen.Y - margin - extraSize.Y));
-            extraPos = new Vector2(extraX, extraY);
+            float sideX = fitsRight ? mainX + size.X + gap : mainX - gap - side.X;
+            float sideY = Mathf.Clamp(y, margin, Mathf.Max(margin, screen.Y - margin - side.Y));
+            extraPos = new Vector2(sideX, sideY);
             return new Vector2(mainX, y);
         }
 
         Vector2 mainPos = PlaceTooltip(anchor, size);
-        float stackX = Mathf.Clamp(mainPos.X, margin, Mathf.Max(margin, screen.X - margin - extraSize.X));
+        float stackX = Mathf.Clamp(mainPos.X, margin, Mathf.Max(margin, screen.X - margin - side.X));
         float belowY = mainPos.Y + size.Y + gap;
-        float aboveY = mainPos.Y - gap - extraSize.Y;
+        float aboveY = mainPos.Y - gap - side.Y;
         float stackY;
-        if (belowY + extraSize.Y <= screen.Y - margin) stackY = belowY;
+        if (belowY + side.Y <= screen.Y - margin) stackY = belowY;
         else if (aboveY >= margin) stackY = aboveY;
-        else stackY = Mathf.Clamp(mainPos.Y, margin, Mathf.Max(margin, screen.Y - margin - extraSize.Y));
+        else stackY = Mathf.Clamp(mainPos.Y, margin, Mathf.Max(margin, screen.Y - margin - side.Y));
         extraPos = new Vector2(stackX, stackY);
         return mainPos;
     }
