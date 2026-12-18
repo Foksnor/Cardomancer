@@ -33,11 +33,12 @@ The script only drives the fixed core loop on the 1280x720 test room. A PR that 
 
 ## Drive a running game with your own steps
 
-Start Xvfb and the game yourself (or keep one running in a terminal with `DISPLAY=:99`):
+Start Xvfb and the game yourself (or keep one running in a terminal with `DISPLAY=:99`). On the cloud workspace use `Xvfb-local` with the `-xkbdir` flag, because plain `Xvfb` fails to build the keymap there:
 
 ```sh
 source "$HOME/godot_env.sh"
-Xvfb :99 -screen 0 1280x720x24 -nolisten tcp &
+"$HOME/sysroot/usr/bin/Xvfb-local" :99 -screen 0 1280x720x24 -nolisten tcp \
+  -xkbdir "$HOME/sysroot/usr/share/X11/xkb" -noreset &
 DISPLAY=:99 "$GODOT" --path . --audio-driver Dummy > /tmp/godot_playtest.log 2>&1 &
 DISPLAY=:99 python3 tools/playtest/x11_input.py wait-window Cardomancer 30
 DISPLAY=:99 python3 tools/playtest/x11_input.py screenshot /tmp/shot.png
@@ -45,6 +46,10 @@ DISPLAY=:99 python3 tools/playtest/x11_input.py click 640 494
 DISPLAY=:99 python3 tools/playtest/x11_input.py move 386 600
 DISPLAY=:99 python3 tools/playtest/x11_input.py drag 386 600 228 610
 ```
+
+Set `FONTCONFIG_FILE` to a fonts.conf that points at `$HOME/sysroot/usr/share/fonts` if the title font is missing (the smoke script writes one for you).
+
+`wait-window` gives focus to the game window. Without a window manager the first synthetic click can be eaten by the focus change if the window is not focused first, so run `wait-window` before the first click or send a second click.
 
 Mouse coordinates for the 1280x720 layout:
 

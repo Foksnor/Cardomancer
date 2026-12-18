@@ -113,5 +113,9 @@ If either the review or the playtest fails, or a decision is needed, report to L
 ## Token limits and API notes
 
 - Creating PRs, PR comments, PR reviews and labels each need the right token permissions. If a call returns 403, record the exact error text in the PR/report and ask Laurens to update the token permissions.
-- Known from earlier work: the current token can read and create issues, but editing existing issues or changing labels returned HTTP 403 `Resource not accessible by personal access token` (see `docs/agents/issue-tracker.md`).
-- Checked on 2026-12-18 for this repo (see the setup PR report for details): PR creation, PR comments and PR reviews work; label creation and adding/removing a label on a PR work. Update this section if a token is changed.
+- Checked on 2026-12-18 with the current `GITHUB_TOKEN`:
+  - **PR creation fails:** `POST /repos/Foksnor/Cardomancer/pulls` returns HTTP 403 `{"message":"Resource not accessible by personal access token","documentation_url":"https://docs.github.com/rest/pulls/pulls#create-a-pull-request"}`. The token needs pull-request write access before the PR workflow can run.
+  - **PR reviews are unverified:** no PR can be opened, and `POST /pulls/7/reviews` returned HTTP 404 Not Found because #7 is an issue, not a PR. The token likely needs the same pull-request write access as PR creation.
+  - **Labels work:** creating a label returns HTTP 201 (`greenlit` label created), and adding/removing a label on an issue returns HTTP 200 (`POST/DELETE /issues/7/labels`). PR labels use the same issue labels endpoint.
+  - **Issue/PR conversation comments work:** `POST /issues/7/comments` returned HTTP 201 and the test comment was deleted with HTTP 204. PR conversation comments use the same endpoint; an actual PR comment could not be tested because no PR can be created.
+- Earlier note: the token could not edit existing issues or change labels and returned 403 `Resource not accessible by personal access token` (see `docs/agents/issue-tracker.md`). Re-check before relying on issue edits.
