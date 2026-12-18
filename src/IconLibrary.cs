@@ -2,7 +2,7 @@ using Godot;
 
 namespace Cardomancer.Game;
 
-/// <summary>Loads and caches the placeholder white SVG icons.</summary>
+/// <summary>Loads and caches the white woodcut SVG icons (tinted by the caller).</summary>
 public static class IconLibrary
 {
     private static readonly System.Collections.Generic.Dictionary<string, Texture2D> Cache = new();
@@ -50,16 +50,6 @@ public static class IconLibrary
             Cardomancer.Core.EnhancementType.Shock => "shock",
             Cardomancer.Core.EnhancementType.Retrigger => "retrigger",
             _ => "enhance"
-        };
-    }
-
-    public static Color RarityColor(string rarity)
-    {
-        return rarity.ToLowerInvariant() switch
-        {
-            "uncommon" => new Color("#4cc38a"),
-            "rare" => new Color("#e0b341"),
-            _ => new Color("#8b97a8")
         };
     }
 }

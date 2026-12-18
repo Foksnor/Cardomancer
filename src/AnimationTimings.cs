@@ -31,11 +31,11 @@ public static class Anim
     public const double SlotHoverTime = 0.12; // Slotted card slides out and in on hover.
     public const float SlotHoverSlide = 8f;   // Pixels the slotted card slides up on hover.
     public const double SlotGlowTime = 0.12;  // Slot glow fades in and out while dragging.
-    public static readonly Color SlotBayColor = new("#0c111a");
-    public static readonly Color SlotBorderColor = new("#2c3a52");
-    public static readonly Color SlotEmptyTextColor = new("#67758a");
-    public static readonly Color SlotGlowColor = new("#e0b341");
-    public static readonly Color SlotDropColor = new("#f4d27a");
+    public static readonly Color SlotBayColor = new("#080e1a");
+    public static readonly Color SlotBorderColor = new("#b99c67");
+    public static readonly Color SlotEmptyTextColor = new("#c9b48a");
+    public static readonly Color SlotGlowColor = new("#c8381d");
+    public static readonly Color SlotDropColor = new("#f3e2b4");
     public const float SlotGlowOuterAlpha = 0.22f;
     public const float SlotGlowInnerAlpha = 0.55f;
     public const float SlotGlowFillAlpha = 0.08f;
@@ -85,8 +85,8 @@ public static class Anim
     public const float CardHoverHaloWidth = 6f;
     public const float CardHoverHaloAlpha = 0.30f;
     public const float CardHoverInnerAlpha = 0.65f;
-    public static readonly Color CardHoverColor = new("#f4d27a");
-    public static readonly Color CardHoverInnerColor = new("#fff3c9");
+    public static readonly Color CardHoverColor = new("#f4e3b8");
+    public static readonly Color CardHoverInnerColor = new("#e5532f");
 
     // Tooltips.
     public const float TooltipGap = 10f;         // Space between the hovered card and the tooltip.

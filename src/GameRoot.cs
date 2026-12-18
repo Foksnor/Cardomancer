@@ -9,9 +9,9 @@ namespace Cardomancer.Game;
 
 public partial class GameRoot : Control
 {
-    private static readonly Color TextColor = new("#e6edf5");
-    private static readonly Color MutedColor = new("#9aa7b8");
-    private static readonly Color GoldColor = new("#e0b341");
+    private static readonly Color TextColor = Nachtrit.Bone;
+    private static readonly Color MutedColor = new("#d8c39a");
+    private static readonly Color GoldColor = Nachtrit.SealRed;
 
     private const float HandLeft = 326f;
     private const float HandRight = 1092f;
@@ -130,8 +130,11 @@ public partial class GameRoot : Control
 
     private void BuildUi()
     {
-        var bg = new ColorRect { Color = new Color("#0b1018"), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
+        var bg = new ColorRect { Color = Nachtrit.MidnightLow, Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
         AddChild(bg);
+
+        // Lower hand panel and inked divider in the Nachtrit style.
+        AddChild(new NachtritBackdrop { Position = Vector2.Zero, Size = new Vector2(1280, 720) });
 
         // Top: angled 3D test room in a SubViewport.
         var svc = new SubViewportContainer { Position = new Vector2(0, 0), Size = new Vector2(1280, 412), Stretch = true, MouseFilter = MouseFilterEnum.Ignore };
@@ -148,22 +151,20 @@ public partial class GameRoot : Control
         _room = new RoomView { Name = "Room3D" };
         _viewport.AddChild(_room);
 
-        // Divider and bottom 2D UI panel.
-        AddChild(new ColorRect { Color = new Color("#2c3a52"), Position = new Vector2(0, 412), Size = new Vector2(1280, 2), MouseFilter = MouseFilterEnum.Ignore });
-        AddChild(new ColorRect { Color = new Color("#121926"), Position = new Vector2(0, 414), Size = new Vector2(1280, 306), MouseFilter = MouseFilterEnum.Ignore });
-
-        // HUD over the room.
-        _hudLabel = new Label { Position = new Vector2(14, 8), Size = new Vector2(900, 26), MouseFilter = MouseFilterEnum.Ignore };
-        _hudLabel.AddThemeFontSizeOverride("font_size", 16);
+        // HUD over the room: bone ink lettering with a heavy stamp-black outline.
+        _hudLabel = new Label { Position = new Vector2(16, 8), Size = new Vector2(900, 28), MouseFilter = MouseFilterEnum.Ignore };
+        _hudLabel.AddThemeFontOverride("font", Nachtrit.Display);
+        _hudLabel.AddThemeFontSizeOverride("font_size", 24);
         _hudLabel.AddThemeColorOverride("font_color", TextColor);
-        _hudLabel.AddThemeColorOverride("font_outline_color", new Color("#070a10"));
-        _hudLabel.AddThemeConstantOverride("outline_size", 6);
+        _hudLabel.AddThemeColorOverride("font_outline_color", Nachtrit.Ink);
+        _hudLabel.AddThemeConstantOverride("outline_size", 8);
         AddChild(_hudLabel);
 
         // Active slots on the left.
-        var slotsTitle = new Label { Text = _loc.T("ui.slots"), Position = new Vector2(16, 416), Size = new Vector2(300, 20), MouseFilter = MouseFilterEnum.Ignore };
-        slotsTitle.AddThemeFontSizeOverride("font_size", 12);
-        slotsTitle.AddThemeColorOverride("font_color", MutedColor);
+        var slotsTitle = new Label { Text = _loc.T("ui.slots"), Position = new Vector2(18, 416), Size = new Vector2(300, 20), MouseFilter = MouseFilterEnum.Ignore };
+        slotsTitle.AddThemeFontOverride("font", Nachtrit.SmallCapsBold);
+        slotsTitle.AddThemeFontSizeOverride("font_size", 14);
+        slotsTitle.AddThemeColorOverride("font_color", new Color("#d9c08a"));
         AddChild(slotsTitle);
 
         for (int i = 0; i < 4; i++)
@@ -176,36 +177,34 @@ public partial class GameRoot : Control
         }
 
         // Status/hint line and hand area.
-        _statusLabel = new Label { Position = new Vector2(326, 418), Size = new Vector2(772, 36), MouseFilter = MouseFilterEnum.Ignore, AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        _statusLabel.AddThemeFontSizeOverride("font_size", 13);
-        _statusLabel.AddThemeColorOverride("font_color", MutedColor);
+        _statusLabel = new Label { Position = new Vector2(326, 418), Size = new Vector2(772, 38), MouseFilter = MouseFilterEnum.Ignore, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        _statusLabel.AddThemeFontOverride("font", Nachtrit.BodyItalic);
+        _statusLabel.AddThemeFontSizeOverride("font_size", 15);
+        _statusLabel.AddThemeColorOverride("font_color", new Color("#e8d8b0"));
         AddChild(_statusLabel);
 
         _handArea = new Control { Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Ignore };
         AddChild(_handArea);
 
-        // End Turn and Preview Turn on the right.
-        _endTurnBtn = MakeButton(_loc.T("ui.end_turn"), new Vector2(160, 56));
-        _endTurnBtn.Position = new Vector2(1104, 520);
-        _endTurnBtn.AddThemeFontSizeOverride("font_size", 17);
+        // End Turn (vermilion wax seal) and Preview Turn (parchment slip) on the right.
+        _endTurnBtn = MakeButton(_loc.T("ui.end_turn"), new Vector2(160, 58), NachtritButton.Look.Seal, Nachtrit.Display, 24);
+        _endTurnBtn.Position = new Vector2(1104, 518);
         _endTurnBtn.Pressed += OnEndTurnPressed;
         AddChild(_endTurnBtn);
 
-        _previewBtn = MakeButton(_loc.T("ui.preview_turn"), new Vector2(160, 44));
+        _previewBtn = MakeButton(_loc.T("ui.preview_turn"), new Vector2(160, 44), NachtritButton.Look.Parchment, Nachtrit.BodyBold, 15);
         _previewBtn.Position = new Vector2(1104, 584);
         _previewBtn.Pressed += OnPreviewPressed;
         AddChild(_previewBtn);
 
-        // Draw and discard counts in the bottom corners.
-        _drawBtn = MakeButton("", new Vector2(140, 30));
-        _drawBtn.Position = new Vector2(16, 686);
-        _drawBtn.AddThemeFontSizeOverride("font_size", 12);
+        // Draw and discard piles in the bottom corners: stacked card backs with a buck seal.
+        _drawBtn = MakeButton("", new Vector2(140, 30), NachtritButton.Look.Pile, Nachtrit.BodyBold, 12);
+        _drawBtn.Position = new Vector2(16, 684);
         _drawBtn.Pressed += () => OpenPile(draw: true);
         AddChild(_drawBtn);
 
-        _discardBtn = MakeButton("", new Vector2(160, 30));
-        _discardBtn.Position = new Vector2(1104, 686);
-        _discardBtn.AddThemeFontSizeOverride("font_size", 12);
+        _discardBtn = MakeButton("", new Vector2(160, 30), NachtritButton.Look.Pile, Nachtrit.BodyBold, 12);
+        _discardBtn.Position = new Vector2(1104, 684);
         _discardBtn.Pressed += () => OpenPile(draw: false);
         AddChild(_discardBtn);
 
@@ -224,77 +223,27 @@ public partial class GameRoot : Control
         BuildTooltip();
     }
 
-    private Button MakeButton(string text, Vector2 minSize)
+    private NachtritButton MakeButton(string text, Vector2 minSize, NachtritButton.Look kind = NachtritButton.Look.Parchment, Font? font = null, int fontSize = 15)
     {
-        var button = new Button
+        var button = new NachtritButton
         {
             Text = text,
+            Kind = kind,
             CustomMinimumSize = minSize,
-            Size = minSize,
-            MouseDefaultCursorShape = CursorShape.PointingHand
+            Size = minSize
         };
-        button.AddThemeFontSizeOverride("font_size", 15);
-        button.AddThemeColorOverride("font_color", TextColor);
-        button.AddThemeColorOverride("font_hover_color", Colors.White);
-        button.AddThemeColorOverride("font_disabled_color", new Color("#5f6b7c"));
-        button.AddThemeStyleboxOverride("normal", ButtonStyle(new Color("#26324a"), new Color("#3c4d6b")));
-        button.AddThemeStyleboxOverride("hover", ButtonStyle(new Color("#334563"), new Color("#6b85ad")));
-        button.AddThemeStyleboxOverride("pressed", ButtonStyle(new Color("#1d2739"), new Color("#6b85ad")));
-        button.AddThemeStyleboxOverride("disabled", ButtonStyle(new Color("#1a2130"), new Color("#2a3446")));
-        button.AddThemeStyleboxOverride("focus", ButtonStyle(new Color("#26324a"), GoldColor));
+        button.AddThemeFontOverride("font", font ?? Nachtrit.BodyBold);
+        button.AddThemeFontSizeOverride("font_size", fontSize);
         return button;
-    }
-
-    private static StyleBoxFlat ButtonStyle(Color bg, Color border)
-    {
-        return new StyleBoxFlat
-        {
-            BgColor = bg,
-            BorderColor = border,
-            BorderWidthLeft = 1,
-            BorderWidthRight = 1,
-            BorderWidthTop = 1,
-            BorderWidthBottom = 1,
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4,
-            ContentMarginLeft = 8,
-            ContentMarginRight = 8,
-            ContentMarginTop = 4,
-            ContentMarginBottom = 4
-        };
-    }
-
-    private static StyleBoxFlat PanelStyle()
-    {
-        return new StyleBoxFlat
-        {
-            BgColor = new Color("#141b29"),
-            BorderColor = new Color("#33435e"),
-            BorderWidthLeft = 2,
-            BorderWidthRight = 2,
-            BorderWidthTop = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 18,
-            ContentMarginRight = 18,
-            ContentMarginTop = 14,
-            ContentMarginBottom = 14
-        };
     }
 
     private (Control root, VBoxContainer box) CreateOverlay(Vector2 panelPos, Vector2 panelSize)
     {
         var root = new Control { Visible = false, Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
-        var dim = new ColorRect { Color = new Color(0.02f, 0.03f, 0.05f, 0.8f), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
+        var dim = new ColorRect { Color = new Color(0.02f, 0.04f, 0.08f, 0.72f), Position = Vector2.Zero, Size = new Vector2(1280, 720), MouseFilter = MouseFilterEnum.Stop };
         root.AddChild(dim);
 
-        var panel = new PanelContainer { Position = panelPos, Size = panelSize };
-        panel.AddThemeStyleboxOverride("panel", PanelStyle());
+        var panel = new NachtritPanel { Position = panelPos, Size = panelSize, Seed = 100 + (int)panelPos.X };
         root.AddChild(panel);
 
         var box = new VBoxContainer { Position = Vector2.Zero, Size = panelSize };
@@ -305,9 +254,10 @@ public partial class GameRoot : Control
         return (root, box);
     }
 
-    private Label MakeLabel(string text, int fontSize, Color color, bool wrap = false, float minWidth = 0, HorizontalAlignment align = HorizontalAlignment.Left)
+    private Label MakeLabel(string text, int fontSize, Color color, bool wrap = false, float minWidth = 0, HorizontalAlignment align = HorizontalAlignment.Left, Font? font = null)
     {
         var label = new Label { Text = text, HorizontalAlignment = align };
+        label.AddThemeFontOverride("font", font ?? Nachtrit.Body);
         label.AddThemeFontSizeOverride("font_size", fontSize);
         label.AddThemeColorOverride("font_color", color);
         if (wrap)
@@ -329,7 +279,7 @@ public partial class GameRoot : Control
 
     private void BuildTooltip()
     {
-        _tooltipBodyFont = ThemeDB.FallbackFont;
+        _tooltipBodyFont = Nachtrit.Body;
         _tooltipBoldFont = TooltipStyle.CreateBoldFont(_tooltipBodyFont);
         _tooltipTitleFont = TooltipStyle.CreateTitleFont();
 
@@ -368,10 +318,10 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(60, 28), new Vector2(1160, 664));
         _pileOverlay = root;
 
-        _pileTitle = MakeLabel("", 20, TextColor);
+        _pileTitle = MakeLabel("", 30, Nachtrit.Ink, font: Nachtrit.Display);
         box.AddChild(_pileTitle);
 
-        _pileBanner = MakeLabel("", 12, MutedColor, wrap: true, minWidth: 1100);
+        _pileBanner = MakeLabel("", 14, Nachtrit.InkSoft, wrap: true, minWidth: 1080);
         box.AddChild(_pileBanner);
 
         _pileScroll = new ScrollContainer
@@ -390,7 +340,7 @@ public partial class GameRoot : Control
         _pileScroll.AddChild(center);
 
         var returnRow = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var returnBtn = MakeButton(_loc.T("ui.return"), new Vector2(180, 38));
+        var returnBtn = MakeButton(_loc.T("ui.return"), new Vector2(180, 40), NachtritButton.Look.Seal, Nachtrit.Display, 21);
         returnBtn.Pressed += () =>
         {
             _pileOverlay.Visible = false;
@@ -405,8 +355,8 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(120, 40), new Vector2(1040, 640));
         _rewardOverlay = root;
 
-        box.AddChild(MakeLabel(_loc.T("ui.reward_title"), 24, GoldColor, align: HorizontalAlignment.Center));
-        box.AddChild(MakeLabel(_loc.T("ui.reward_hint"), 14, MutedColor, align: HorizontalAlignment.Center));
+        box.AddChild(MakeLabel(_loc.T("ui.reward_title"), 32, GoldColor, align: HorizontalAlignment.Center, font: Nachtrit.Display));
+        box.AddChild(MakeLabel(_loc.T("ui.reward_hint"), 15, Nachtrit.InkSoft, align: HorizontalAlignment.Center));
         var spacer = new Control { CustomMinimumSize = new Vector2(0, 10) };
         box.AddChild(spacer);
 
@@ -421,18 +371,17 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(340, 190), new Vector2(600, 340));
         _resultOverlay = root;
 
-        _resultTitle = MakeLabel("", 28, GoldColor, align: HorizontalAlignment.Center);
+        _resultTitle = MakeLabel("", 34, GoldColor, align: HorizontalAlignment.Center, font: Nachtrit.Display);
         box.AddChild(_resultTitle);
         var spacer = new Control { CustomMinimumSize = new Vector2(0, 6) };
         box.AddChild(spacer);
-        _resultText = MakeLabel("", 15, TextColor, wrap: true, minWidth: 550, align: HorizontalAlignment.Center);
+        _resultText = MakeLabel("", 16, Nachtrit.Ink, wrap: true, minWidth: 530, align: HorizontalAlignment.Center);
         box.AddChild(_resultText);
         var fill = new Control { SizeFlagsVertical = SizeFlags.ExpandFill };
         box.AddChild(fill);
 
         var row = new CenterContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(220, 46));
-        newRun.AddThemeFontSizeOverride("font_size", 17);
+        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(240, 48), NachtritButton.Look.Seal, Nachtrit.Display, 23);
         newRun.Pressed += StartNewRun;
         row.AddChild(newRun);
         box.AddChild(row);
@@ -443,25 +392,24 @@ public partial class GameRoot : Control
         var (root, box) = CreateOverlay(new Vector2(320, 100), new Vector2(640, 520));
         _startOverlay = root;
 
-        box.AddChild(MakeLabel(_loc.T("ui.title"), 40, GoldColor, align: HorizontalAlignment.Center));
-        box.AddChild(MakeLabel(_loc.T("ui.subtitle"), 16, MutedColor, align: HorizontalAlignment.Center));
-        var spacer = new Control { CustomMinimumSize = new Vector2(0, 8) };
+        box.AddChild(new WoodcutEmblem());
+        box.AddChild(MakeLabel(_loc.T("ui.title"), 52, Nachtrit.Ink, align: HorizontalAlignment.Center, font: Nachtrit.Display));
+        box.AddChild(MakeLabel(_loc.T("ui.subtitle"), 18, Nachtrit.InkSoft, align: HorizontalAlignment.Center));
+        var spacer = new Control { CustomMinimumSize = new Vector2(0, 4) };
         box.AddChild(spacer);
-        box.AddChild(MakeLabel(_loc.T("ui.start_hint"), 14, TextColor, wrap: true, minWidth: 590, align: HorizontalAlignment.Center));
+        box.AddChild(MakeLabel(_loc.T("ui.start_hint"), 15, Nachtrit.Ink, wrap: true, minWidth: 560, align: HorizontalAlignment.Center));
         var fill = new Control { SizeFlagsVertical = SizeFlags.ExpandFill };
         box.AddChild(fill);
 
-        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(320, 50));
-        newRun.AddThemeFontSizeOverride("font_size", 18);
+        var newRun = MakeButton(_loc.T("ui.new_run"), new Vector2(320, 50), NachtritButton.Look.Seal, Nachtrit.Display, 24);
         newRun.Pressed += StartNewRun;
         box.AddChild(newRun);
 
-        _resumeBtn = MakeButton(_loc.T("ui.resume"), new Vector2(320, 50));
-        _resumeBtn.AddThemeFontSizeOverride("font_size", 18);
+        _resumeBtn = MakeButton(_loc.T("ui.resume"), new Vector2(320, 48), NachtritButton.Look.Parchment, Nachtrit.BodyBold, 17);
         _resumeBtn.Pressed += OnResumePressed;
         box.AddChild(_resumeBtn);
 
-        _startError = MakeLabel("", 12, new Color("#f08a8a"), wrap: true, minWidth: 590, align: HorizontalAlignment.Center);
+        _startError = MakeLabel("", 13, Nachtrit.SealRedDark, wrap: true, minWidth: 560, align: HorizontalAlignment.Center);
         box.AddChild(_startError);
     }
 
@@ -861,7 +809,7 @@ public partial class GameRoot : Control
             {
                 var actor = FindActorByName(before, Arg(ev, 0));
                 if (actor != null)
-                    await _room.FlashActorAsync(actor.Id, new Color("#7dffa8"), Anim.HealFlash);
+                    await _room.FlashActorAsync(actor.Id, Nachtrit.ParchmentLight, Anim.HealFlash);
                 else
                     await WaitSeconds(Anim.HealFlash);
                 break;
@@ -968,13 +916,13 @@ public partial class GameRoot : Control
             {
                 var target = _room.CellPosition(victimActor.X, victimActor.Y);
                 lunge = _room.LungeActorAsync(source.Id, target, Anim.AttackLungeOut, Anim.AttackLungeBack);
-                flash = _room.FlashActorAsync(victimActor.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                flash = _room.FlashActorAsync(victimActor.Id, Nachtrit.SealRedBright, Anim.AttackHitFlash);
             }
             else if (victimCorpse != null)
             {
                 var target = _room.CellPosition(victimCorpse.X, victimCorpse.Y);
                 lunge = _room.LungeActorAsync(source.Id, target, Anim.AttackLungeOut, Anim.AttackLungeBack);
-                flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                flash = _room.FlashCorpseAsync(victimCorpse.Id, Nachtrit.SealRedBright, Anim.AttackHitFlash);
             }
         }
 
@@ -1030,12 +978,12 @@ public partial class GameRoot : Control
                         if (victimActor != null)
                         {
                             lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimActor.X, victimActor.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
-                            flash = _room.FlashActorAsync(victimActor.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                            flash = _room.FlashActorAsync(victimActor.Id, Nachtrit.SealRedBright, Anim.AttackHitFlash);
                         }
                         else if (victimCorpse != null)
                         {
                             lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimCorpse.X, victimCorpse.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
-                            flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
+                            flash = _room.FlashCorpseAsync(victimCorpse.Id, Nachtrit.SealRedBright, Anim.AttackHitFlash);
                         }
                         await Task.WhenAll(lunge, flash);
                         double used = Math.Max(Anim.AttackLungeOut + Anim.AttackLungeBack, Anim.AttackHitFlash);
@@ -1062,7 +1010,7 @@ public partial class GameRoot : Control
                 {
                     CopyActor(snapActor, dispActor);
                     if (dispActor != null)
-                        await _room.FlashActorAsync(dispActor.Id, new Color("#7dffa8"), Anim.HealFlash);
+                        await _room.FlashActorAsync(dispActor.Id, Nachtrit.ParchmentLight, Anim.HealFlash);
                     SyncBoard(display, animate: true);
                     break;
                 }
@@ -2354,7 +2302,7 @@ public partial class GameRoot : Control
     {
         HideOverlays();
         _resultTitle.Text = _loc.T(cleared ? "ui.cleared_title" : "ui.lost_title");
-        _resultTitle.AddThemeColorOverride("font_color", cleared ? GoldColor : new Color("#f08a8a"));
+        _resultTitle.AddThemeColorOverride("font_color", cleared ? Nachtrit.SealRed : Nachtrit.Ink);
         if (cleared)
         {
             if (_state?.RewardChosenId != null)
@@ -2523,7 +2471,7 @@ public partial class GameRoot : Control
                     var entry = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
                     _tooltipExtraBox.AddChild(entry);
                     entry.Configure(reminders[i].Text, TooltipStyle.ExtraContentWidth, TooltipStyle.BannerFontSize,
-                        TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+                        TooltipStyle.PrimaryTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
                 }
                 else
                 {
@@ -2540,7 +2488,7 @@ public partial class GameRoot : Control
                     var entry = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
                     row.AddChild(entry);
                     entry.Configure(reminders[i].Text, TooltipStyle.ReminderTextWidth, TooltipStyle.BannerFontSize,
-                        TooltipStyle.BannerTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
+                        TooltipStyle.PrimaryTextColor, boldKeywords: true, _tooltipBodyFont, _tooltipBoldFont);
                     _tooltipExtraBox.AddChild(row);
                 }
             }

@@ -5,8 +5,8 @@ using Godot;
 namespace Cardomancer.Game;
 
 /// <summary>
-/// One active slot. The bay is card shaped and holds a full portrait card face. The card sits
-/// tucked inside the bay (clipped at the bottom lip) and slides up a little on hover.
+/// One active slot: an inked niche with a nailed parchment plaque for its number and an
+/// enhancement seal column on the right. The card sits tucked inside the bay and slides up on hover.
 /// </summary>
 public partial class SlotView : Control
 {
@@ -58,7 +58,7 @@ public partial class SlotView : Control
     private System.Action<CardView>? _onUnhover;
 
     private float _glow;
-    private Color _glowColor = new("#e0b341");
+    private Color _glowColor = Nachtrit.SealRed;
     private Tween? _glowTween;
     private Tween? _scaleTween;
 
@@ -81,19 +81,21 @@ public partial class SlotView : Control
         MouseFilter = MouseFilterEnum.Ignore;
         PivotOffset = SlotSize * 0.5f;
 
-        _slotLabel = new Label { Text = loc.T("ui.slot_number", slotIndex + 1), Position = new Vector2(100, 4), Size = new Vector2(52, 14), MouseFilter = MouseFilterEnum.Ignore, HorizontalAlignment = HorizontalAlignment.Center };
-        _slotLabel.AddThemeFontSizeOverride("font_size", 9);
-        _slotLabel.AddThemeColorOverride("font_color", new Color("#8b97a8"));
+        _slotLabel = new Label { Text = loc.T("ui.slot_number", slotIndex + 1), Position = new Vector2(99, 6), Size = new Vector2(50, 14), MouseFilter = MouseFilterEnum.Ignore, HorizontalAlignment = HorizontalAlignment.Center };
+        _slotLabel.AddThemeFontOverride("font", Nachtrit.SmallCapsBold);
+        _slotLabel.AddThemeFontSizeOverride("font_size", 10);
+        _slotLabel.AddThemeColorOverride("font_color", Nachtrit.Ink);
 
-        _enhanceIcon = new TextureRect { Position = new Vector2(119, 36), Size = new Vector2(14, 14), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
+        _enhanceIcon = new TextureRect { Position = new Vector2(119, 36), Size = new Vector2(14, 14), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore, Modulate = Nachtrit.Bone };
         _enhanceLabel = new Label
         {
-            Position = new Vector2(99, 53),
-            Size = new Vector2(54, 52),
+            Position = new Vector2(98, 58),
+            Size = new Vector2(55, 52),
             MouseFilter = MouseFilterEnum.Ignore,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
+        _enhanceLabel.AddThemeFontOverride("font", Nachtrit.BodyBold);
         _enhanceLabel.AddThemeFontSizeOverride("font_size", 8);
 
         _cardClip = new Control
@@ -268,6 +270,7 @@ public partial class SlotView : Control
         {
             _enhanceIcon.Texture = IconLibrary.Get(IconLibrary.EnhancementName(enhancement));
             _enhanceIcon.Visible = true;
+            _enhanceIcon.Modulate = Nachtrit.Bone;
             string name = _loc.T("enhancement." + enhancement.Value.ToString().ToLowerInvariant());
             _enhanceLabel.Text = $"{name} {_loc.T("ui.charges", charges)}";
             _enhanceLabel.AddThemeColorOverride("font_color", EnhancementColor(enhancement.Value));
@@ -276,7 +279,7 @@ public partial class SlotView : Control
         {
             _enhanceIcon.Visible = false;
             _enhanceLabel.Text = _loc.T("ui.no_enhancement");
-            _enhanceLabel.AddThemeColorOverride("font_color", new Color("#5f6b7c"));
+            _enhanceLabel.AddThemeColorOverride("font_color", new Color("#7d8799"));
         }
         QueueRedraw();
     }
@@ -287,8 +290,8 @@ public partial class SlotView : Control
         {
             EnhancementType.Fire => new Color("#ff8a4c"),
             EnhancementType.Shock => new Color("#f2d35c"),
-            EnhancementType.Retrigger => new Color("#b79cff"),
-            _ => Colors.White
+            EnhancementType.Retrigger => new Color("#c9b6f5"),
+            _ => Nachtrit.Bone
         };
     }
 
@@ -309,7 +312,7 @@ public partial class SlotView : Control
         if (scaleAmount > 0f)
         {
             _scaleTween = CreateTween();
-            _scaleTween.TweenProperty(this, "scale", new Vector2(1f + scaleAmount, 1f + scaleAmount), duration * 0.3).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+            _scaleTween.TweenProperty(this, "scale", new Vector2(1f + scaleAmount * 1.6f, 1f + scaleAmount * 1.6f), duration * 0.3).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
             _scaleTween.TweenProperty(this, "scale", Vector2.One, duration * 0.7).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
         }
     }
@@ -331,6 +334,16 @@ public partial class SlotView : Control
     public override void _Draw()
     {
         var bay = BayRect;
+        int seed = 400 + SlotIndex * 37;
+
+        // Niche fill: deep midnight wood with engraving.
+        DrawColoredPolygon(Nachtrit.RoughRect(bay, seed, 1.0f, 14f), Anim.SlotBayColor);
+        Nachtrit.HatchRect(this, new Rect2(bay.Position.X + 4f, bay.Position.Y + 6f, bay.Size.X - 8f, bay.Size.Y - 12f), Nachtrit.WithAlpha(Nachtrit.MidnightHigh, 0.5f), 7f, 1f, seed);
+        if (_def == null)
+        {
+            // The empty bay shows a faint buck skull waiting for a card.
+            Nachtrit.DrawBuckSkull(this, new Vector2(bay.Position.X + bay.Size.X * 0.5f, bay.Position.Y + bay.Size.Y * 0.52f), 0.62f, Nachtrit.WithAlpha(Nachtrit.ParchmentDark, 0.28f), Anim.SlotBayColor);
+        }
 
         // Drag glow sits around and inside the card-shaped bay.
         float drag = _dragGlowAmount;
@@ -338,28 +351,50 @@ public partial class SlotView : Control
         if (drag > 0.001f || drop > 0.001f)
         {
             float glow = Mathf.Max(drag * 0.85f, drop);
-            DrawRect(bay.Grow(2f), WithAlpha(Anim.SlotGlowColor, Anim.SlotGlowOuterAlpha * glow), false, 6f);
-            DrawRect(bay.Grow(1f), WithAlpha(Anim.SlotDropColor, Anim.SlotGlowInnerAlpha * glow), false, 3f);
-            DrawRect(bay, WithAlpha(Anim.SlotDropColor, (Anim.SlotGlowFillAlpha + (Anim.SlotDropFillAlpha - Anim.SlotGlowFillAlpha) * drop) * glow));
+            DrawColoredPolygon(Nachtrit.RoughRect(bay.Grow(2f), seed + 3, 1.8f, 12f), WithAlpha(Anim.SlotGlowColor, Anim.SlotGlowFillAlpha * glow));
+            DrawPolyline(Nachtrit.Closed(Nachtrit.RoughRect(bay.Grow(3f), seed + 5, 1.6f, 12f)), WithAlpha(Anim.SlotGlowColor, Anim.SlotGlowInnerAlpha * glow), 3f + drop * 1.5f, true);
+            DrawPolyline(Nachtrit.Closed(Nachtrit.RoughRect(bay.Grow(6f), seed + 7, 2f, 12f)), WithAlpha(Anim.SlotDropColor, Anim.SlotGlowOuterAlpha * glow), 5f, true);
         }
-
-        DrawRect(bay, Anim.SlotBayColor);
-        DrawRect(new Rect2(bay.Position.X + 1f, bay.Position.Y + 1f, bay.Size.X - 2f, 5f), new Color(0.02f, 0.03f, 0.05f, 0.55f));
 
         if (_glow > 0.001f)
         {
-            DrawRect(bay, WithAlpha(_glowColor, _glow * Anim.SlotPulseFillAlpha));
-            DrawRect(bay.Grow(1f), WithAlpha(_glowColor, _glow * Anim.SlotPulseBorderAlpha), false, 2f + 2f * _glow);
+            DrawColoredPolygon(Nachtrit.RoughRect(bay, seed + 11, 1.4f, 12f), WithAlpha(_glowColor, _glow * Anim.SlotPulseFillAlpha * 1.6f));
+            DrawPolyline(Nachtrit.Closed(Nachtrit.RoughRect(bay.Grow(1.5f), seed + 13, 1.6f, 12f)), WithAlpha(_glowColor, _glow * Anim.SlotPulseBorderAlpha), 2f + 2f * _glow, true);
         }
 
+        // Rough ink border around the bay, with crackled double-rule.
         Color border = _dropHighlight ? Anim.SlotDropColor : Anim.SlotBorderColor;
-        DrawRect(bay, border, false, _dropHighlight ? 2.5f : 1f);
+        DrawPolyline(Nachtrit.Closed(Nachtrit.RoughRect(bay, seed + 17, 1.1f, 14f)), border, _dropHighlight ? 2.6f : 2f, true);
+        DrawPolyline(Nachtrit.Closed(Nachtrit.RoughRect(bay.Grow(-3.5f), seed + 19, 0.8f, 15f)), WithAlpha(Nachtrit.SealRed, 0.6f), 1f, true);
+        if (_dropHighlight)
+            DrawPolyline(Nachtrit.Closed(Nachtrit.RoughRect(bay.Grow(8f), seed + 23, 2f, 14f)), Nachtrit.WithAlpha(Nachtrit.SealRed, 0.8f), 2.2f, true);
+
+        // Right column: nailed parchment slot plaque, then the enhancement stamp.
+        var plaque = new Rect2(99f, 4f, 50f, 17f);
+        Nachtrit.DrawRoughRect(this, plaque, Nachtrit.Parchment, Nachtrit.Ink, 1.8f, seed + 29, 0.8f, 10f);
+        Nachtrit.DrawPin(this, new Vector2(102.5f, 12.5f), 1.8f, seed + 31);
+        Nachtrit.DrawPin(this, new Vector2(145.5f, 12.5f), 1.8f, seed + 33);
+
+        var plaque2 = new Rect2(99f, 27f, 51f, 88f);
+        Nachtrit.DrawRoughRect(this, plaque2, new Color("#0a1120"), Nachtrit.WithAlpha(Nachtrit.ParchmentDark, 0.55f), 1.4f, seed + 37, 1f, 12f);
+        Vector2 iconCenter = new(126f, 43f);
+        if (_enhancement != null)
+        {
+            Color eColor = EnhancementColor(_enhancement.Value);
+            Nachtrit.DrawSeal(this, iconCenter, 10.5f, Nachtrit.SealRed, Nachtrit.Bone, seed + 41, ring: true);
+            DrawArc(iconCenter, 12.5f, 0f, Mathf.Tau, 20, WithAlpha(eColor, 0.85f), 1.4f, true);
+        }
+        else
+        {
+            DrawArc(iconCenter, 10f, 0f, Mathf.Tau, 18, Nachtrit.WithAlpha(Nachtrit.ParchmentDark, 0.35f), 1.4f, true);
+            Nachtrit.DrawStar(this, iconCenter, 3f, Nachtrit.WithAlpha(Nachtrit.ParchmentDark, 0.4f));
+        }
 
         if (_def == null && _text != null)
         {
-            var font = ThemeDB.FallbackFont;
-            DrawString(font, new Vector2(bay.Position.X, bay.Position.Y + bay.Size.Y * 0.5f + 4f),
-                _loc.T("ui.empty_slot"), HorizontalAlignment.Center, bay.Size.X, 10, Anim.SlotEmptyTextColor);
+            Font font = Nachtrit.BodyItalic;
+            DrawString(font, new Vector2(bay.Position.X, bay.Position.Y + bay.Size.Y * 0.76f),
+                _loc.T("ui.empty_slot"), HorizontalAlignment.Center, bay.Size.X, 11, Anim.SlotEmptyTextColor);
         }
     }
 }
