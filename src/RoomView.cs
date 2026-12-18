@@ -30,8 +30,18 @@ public partial class RoomView : Node3D
         public float HpBarY;
     }
 
-    private static readonly Color ActorIconColor = Colors.White;
-    private static readonly Color CorpseIconColor = new(0.72f, 0.76f, 0.84f, 0.95f);
+    private static readonly Color ActorIconColor = new("#ffe6b8");
+    private static readonly Color CorpseIconColor = new(0.82f, 0.78f, 0.72f, 0.95f);
+
+    private sealed class CandleNode
+    {
+        public OmniLight3D Light = null!;
+        public MeshInstance3D Flame = null!;
+        public float BaseEnergy;
+        public float Range;
+        public float Phase;
+        public Vector3 FlameHome;
+    }
 
     private Node3D? _dynamic;
     private Node3D? _tilesRoot;
@@ -41,12 +51,44 @@ public partial class RoomView : Node3D
     private Camera3D? _camera;
     private int _gridWidth = 6;
     private int _gridHeight = 6;
+    private double _time;
+    private Vector3 _cameraHome;
+    private readonly List<CandleNode> _candles = new();
     private readonly Dictionary<string, ActorNode> _actors = new();
     private readonly Dictionary<int, CorpseNode> _corpses = new();
 
     public override void _Ready()
     {
         BuildStatic();
+        SetProcess(true);
+    }
+
+    public override void _Process(double delta)
+    {
+        _time += delta;
+        float t = (float)_time;
+        for (int i = 0; i < _candles.Count; i++)
+        {
+            var c = _candles[i];
+            if (!GodotObject.IsInstanceValid(c.Light) || !GodotObject.IsInstanceValid(c.Flame)) continue;
+            float flicker = 0.86f + 0.10f * Mathf.Sin(t * 8.7f + c.Phase) + 0.05f * Mathf.Sin(t * 17.3f + c.Phase * 2.1f) + 0.03f * Mathf.Sin(t * 3.1f + c.Phase);
+            c.Light.LightEnergy = c.BaseEnergy * flicker;
+            c.Light.OmniRange = c.Range * (0.97f + 0.03f * flicker);
+            c.Flame.Position = c.FlameHome + new Vector3(Mathf.Sin(t * 6.1f + c.Phase) * 0.012f, 0f, 0f);
+            c.Flame.Scale = new Vector3(1f, 0.9f + 0.16f * flicker, 1f);
+        }
+        if (_camera != null && GodotObject.IsInstanceValid(_camera))
+        {
+            _camera.Position = _cameraHome + new Vector3(Mathf.Sin(t * 0.13f) * 0.10f, Mathf.Sin(t * 0.21f) * 0.045f, 0f);
+            _camera.LookAt(new Vector3(0f, 0.15f, -0.35f), Vector3.Up);
+        }
+        int idx = 0;
+        foreach (var node in _actors.Values)
+        {
+            if (node.Icon == null || !GodotObject.IsInstanceValid(node.Icon)) continue;
+            idx++;
+            node.Icon.Position = new Vector3(0f, 0.62f + Mathf.Sin(t * 1.5f + idx * 1.9f) * 0.028f, 0f);
+        }
     }
 
     private void BuildStatic()
@@ -57,33 +99,139 @@ public partial class RoomView : Node3D
         var env = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Color,
-            BackgroundColor = new Color("#0a0e15"),
+            BackgroundColor = new Color(0f, 0f, 0f, 0f),
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
-            AmbientLightColor = new Color("#c9d4e6"),
-            AmbientLightEnergy = 0.85f
+            AmbientLightColor = new Color("#d8b894"),
+            AmbientLightEnergy = 0.72f
         };
         AddChild(new WorldEnvironment { Environment = env });
 
         var light = new DirectionalLight3D
         {
-            RotationDegrees = new Vector3(-52, -32, 0),
-            LightEnergy = 1.1f,
-            LightColor = new Color("#fff4e0"),
+            RotationDegrees = new Vector3(-54f, -28f, 0f),
+            LightEnergy = 0.58f,
+            LightColor = new Color("#ffd6a0"),
             ShadowEnabled = false
         };
         AddChild(light);
 
+        _cameraHome = new Vector3(0f, 6.9f, 7.6f);
         _camera = new Camera3D
         {
-            Fov = 40f,
-            Position = new Vector3(0f, 7.6f, 6.2f),
+            Fov = 38f,
+            Position = _cameraHome,
             Current = true
         };
         AddChild(_camera);
-        _camera.LookAt(new Vector3(0f, 0f, 0.25f), Vector3.Up);
+        _camera.LookAt(new Vector3(0f, 0.15f, -0.35f), Vector3.Up);
 
         _dynamic = new Node3D { Name = "Dynamic" };
         AddChild(_dynamic);
+        AddCandles();
+        AddMotes();
+    }
+
+    private void AddCandles()
+    {
+        var wax = new StandardMaterial3D { AlbedoColor = new Color("#e9d6b2"), Roughness = 0.85f };
+        var brass = new StandardMaterial3D { AlbedoColor = new Color("#b38d4c"), Metallic = 0.6f, Roughness = 0.4f };
+        var flameMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color("#fff0b8"),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        (Vector3 pos, float[] heights)[] clusters =
+        {
+            (new Vector3(-4.55f, 0.04f, 2.55f), new[] { 0.42f, 0.62f, 0.34f }),
+            (new Vector3(4.55f, 0.04f, 2.55f), new[] { 0.38f, 0.66f, 0.48f, 0.30f }),
+            (new Vector3(-4.55f, 0.04f, -1.3f), new[] { 0.44f, 0.66f, 0.36f }),
+            (new Vector3(4.55f, 0.04f, -1.3f), new[] { 0.40f, 0.68f, 0.46f })
+        };
+        int phase = 0;
+        foreach (var (pos, heights) in clusters)
+        {
+            var root = new Node3D { Position = pos, Name = "Candelabra" };
+            AddChild(root);
+            float spread = 0.18f;
+            for (int i = 0; i < heights.Length; i++)
+            {
+                float h = heights[i];
+                float ox = (i - (heights.Length - 1) * 0.5f) * spread;
+                float oz = (i % 2 == 0 ? 0.06f : -0.06f);
+                var stick = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 0.035f, BottomRadius = 0.048f, Height = h, RadialSegments = 8 },
+                    MaterialOverride = wax,
+                    Position = new Vector3(ox, h * 0.5f, oz)
+                };
+                root.AddChild(stick);
+                var cup = new MeshInstance3D
+                {
+                    Mesh = new CylinderMesh { TopRadius = 0.075f, BottomRadius = 0.05f, Height = 0.05f, RadialSegments = 10 },
+                    MaterialOverride = brass,
+                    Position = new Vector3(ox, 0.03f, oz)
+                };
+                root.AddChild(cup);
+                Vector3 flameHome = pos + new Vector3(ox, h + 0.07f, oz);
+                var flame = new MeshInstance3D
+                {
+                    Mesh = new SphereMesh { Radius = 0.052f, Height = 0.17f, RadialSegments = 8, Rings = 4 },
+                    MaterialOverride = flameMat,
+                    Position = flameHome
+                };
+                AddChild(flame);
+                var omni = new OmniLight3D
+                {
+                    Position = flameHome + new Vector3(0f, 0.08f, 0.05f),
+                    LightColor = new Color("#ffab52"),
+                    LightEnergy = 1.8f,
+                    OmniRange = 3.4f,
+                    ShadowEnabled = false
+                };
+                AddChild(omni);
+                _candles.Add(new CandleNode { Light = omni, Flame = flame, BaseEnergy = 1.8f, Range = 3.4f, Phase = 0.9f + phase * 1.37f, FlameHome = flameHome });
+                phase++;
+            }
+            var foot = new MeshInstance3D
+            {
+                Mesh = new CylinderMesh { TopRadius = 0.10f, BottomRadius = 0.22f, Height = 0.14f, RadialSegments = 8 },
+                MaterialOverride = brass,
+                Position = new Vector3(0f, 0.07f, 0f)
+            };
+            root.AddChild(foot);
+        }
+    }
+
+    private void AddMotes()
+    {
+        var moteMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color(1f, 0.80f, 0.46f, 0.75f),
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            VertexColorUseAsAlbedo = true
+        };
+        var motes = new CpuParticles3D
+        {
+            Name = "CandleMotes",
+            Amount = 46,
+            Lifetime = 9.0,
+            Preprocess = 9.0,
+            Position = new Vector3(0f, 1.5f, 0.4f),
+            EmissionShape = CpuParticles3D.EmissionShapeEnum.Box,
+            EmissionBoxExtents = new Vector3(4.4f, 1.1f, 2.6f),
+            Direction = new Vector3(0.15f, -0.45f, 0f),
+            Spread = 70f,
+            Gravity = new Vector3(0f, -0.035f, 0f),
+            InitialVelocityMin = 0.03f,
+            InitialVelocityMax = 0.16f,
+            ScaleAmountMin = 0.6f,
+            ScaleAmountMax = 1.4f,
+            Color = Kerk.Candle,
+            Mesh = new SphereMesh { Radius = 0.022f, Height = 0.044f, RadialSegments = 6, Rings = 3, Material = moteMat }
+        };
+        AddChild(motes);
     }
 
     private void BuildTiles(int width, int height)
@@ -100,15 +248,20 @@ public partial class RoomView : Node3D
 
         var slab = new MeshInstance3D
         {
-            Mesh = new BoxMesh { Size = new Vector3(width + 0.35f, 0.12f, height + 0.35f) },
-            Position = new Vector3(0, -0.09f, 0),
-            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color("#060910"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded }
+            Mesh = new BoxMesh { Size = new Vector3(width + 3.4f, 0.22f, height + 1.6f) },
+            Position = new Vector3(0f, -0.16f, 0.2f),
+            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color("#0a0709"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded }
         };
         _tilesRoot.AddChild(slab);
 
-        var tileA = new StandardMaterial3D { AlbedoColor = new Color("#232d40"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
-        var tileB = new StandardMaterial3D { AlbedoColor = new Color("#1c2535"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
-        var boxMesh = new BoxMesh { Size = new Vector3(0.92f, 0.08f, 0.92f) };
+        var tileA = new StandardMaterial3D { AlbedoColor = new Color("#5c4d40"), Roughness = 0.92f };
+        var tileB = new StandardMaterial3D { AlbedoColor = new Color("#403633"), Roughness = 0.95f };
+        var grout = new StandardMaterial3D { AlbedoColor = new Color("#171214"), Roughness = 1f };
+        var runner = new StandardMaterial3D { AlbedoColor = new Color("#5c1420"), Roughness = 0.9f };
+        var runnerEdge = new StandardMaterial3D { AlbedoColor = new Color("#b38d4c"), Roughness = 0.55f, Metallic = 0.35f };
+
+        var boxMesh = new BoxMesh { Size = new Vector3(0.90f, 0.075f, 0.90f) };
+        var groutMesh = new BoxMesh { Size = new Vector3(0.98f, 0.03f, 0.98f) };
         for (int x = 0; x < width; x++)
         {
             for (int y = 0; y < height; y++)
@@ -120,7 +273,34 @@ public partial class RoomView : Node3D
                     Position = CellPosition(x, y)
                 };
                 _tilesRoot.AddChild(tile);
+                var seam = new MeshInstance3D
+                {
+                    Mesh = groutMesh,
+                    MaterialOverride = grout,
+                    Position = CellPosition(x, y) + new Vector3(0f, -0.045f, 0f)
+                };
+                _tilesRoot.AddChild(seam);
             }
+        }
+
+        // Crimson runner with gilt borders along the centre row, where Knevelaar starts.
+        float aisleZ = 2f - (height - 1) / 2f;
+        var carpet = new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = new Vector3(width - 0.1f, 0.018f, 0.76f) },
+            Position = new Vector3(0f, 0.044f, aisleZ),
+            MaterialOverride = runner
+        };
+        _tilesRoot.AddChild(carpet);
+        foreach (float dz in new[] { -0.40f, 0.40f })
+        {
+            var trim = new MeshInstance3D
+            {
+                Mesh = new BoxMesh { Size = new Vector3(width - 0.1f, 0.022f, 0.035f) },
+                Position = new Vector3(0f, 0.046f, aisleZ + dz),
+                MaterialOverride = runnerEdge
+            };
+            _tilesRoot.AddChild(trim);
         }
     }
 
@@ -203,28 +383,47 @@ public partial class RoomView : Node3D
         root.AddChild(visual);
 
         bool isPlayer = actor.Kind == ActorKinds.Player;
-        Color ringColor = isPlayer ? new Color("#3f8fd1") : new Color("#d9534f");
+        Color ringColor = isPlayer ? new Color("#c9a45c") : new Color("#8a1f2b");
+        Color glowColor = isPlayer ? new Color(1f, 0.76f, 0.38f, 0.85f) : new Color(0.85f, 0.16f, 0.22f, 0.8f);
+        var halo = new Sprite3D
+        {
+            Texture = IconLibrary.Get("actor_glow"),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Modulate = glowColor,
+            PixelSize = 0.0145f,
+            Position = new Vector3(0, 0.66f, -0.04f)
+        };
+        visual.AddChild(halo);
+
         var ring = new MeshInstance3D
         {
-            Mesh = new CylinderMesh { TopRadius = 0.4f, BottomRadius = 0.4f, Height = 0.06f },
-            MaterialOverride = new StandardMaterial3D { AlbedoColor = ringColor.Darkened(0.25f), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded },
-            Position = new Vector3(0, 0.08f, 0)
+            Mesh = new CylinderMesh { TopRadius = 0.44f, BottomRadius = 0.44f, Height = 0.07f },
+            MaterialOverride = new StandardMaterial3D { AlbedoColor = ringColor, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded },
+            Position = new Vector3(0, 0.075f, 0)
         };
         visual.AddChild(ring);
+        var ringInset = new MeshInstance3D
+        {
+            Mesh = new CylinderMesh { TopRadius = 0.34f, BottomRadius = 0.34f, Height = 0.08f },
+            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color("#140d10"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded },
+            Position = new Vector3(0, 0.08f, 0)
+        };
+        visual.AddChild(ringInset);
 
         var icon = new Sprite3D
         {
             Texture = IconLibrary.Get(isPlayer ? "player" : "enemy"),
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             Shaded = false,
-            Modulate = ActorIconColor,
-            PixelSize = 0.0115f,
+            Modulate = isPlayer ? new Color("#fff0cc") : new Color("#f0d6c8"),
+            PixelSize = 0.0125f,
             Position = new Vector3(0, 0.62f, 0)
         };
         visual.AddChild(icon);
 
-        AddHealthBar(visual, out var fillMesh, out var fill, isPlayer ? new Color("#4cc38a") : new Color("#e5534b"), 1.25f, actor.Hp, actor.MaxHp);
-        AddLabel(visual, loc.T(actor.NameKey), 1.62f, Colors.White);
+        AddHealthBar(visual, out var fillMesh, out var fill, isPlayer ? new Color("#d8b25a") : new Color("#c64a4a"), 1.25f, actor.Hp, actor.MaxHp);
+        AddLabel(visual, loc.T(actor.NameKey), isPlayer ? 1.74f : 1.58f, isPlayer ? Kerk.GoldBright : Kerk.Ivory, 24);
 
         return new ActorNode
         {
@@ -242,6 +441,17 @@ public partial class RoomView : Node3D
     {
         var root = new Node3D { Position = position };
 
+        var dust = new Sprite3D
+        {
+            Texture = IconLibrary.Get("actor_glow"),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            Modulate = new Color(0.62f, 0.52f, 0.72f, 0.55f),
+            PixelSize = 0.010f,
+            Position = new Vector3(0, 0.38f, -0.04f)
+        };
+        root.AddChild(dust);
+
         var icon = new Sprite3D
         {
             Texture = IconLibrary.Get("corpse"),
@@ -253,8 +463,8 @@ public partial class RoomView : Node3D
         };
         root.AddChild(icon);
 
-        AddHealthBar(root, out var fillMesh, out var fill, new Color("#9aa7b8"), 0.85f, corpse.Hp, corpse.MaxHp);
-        AddLabel(root, loc.T(corpse.NameKey), 1.12f, new Color("#b9c3d1"), 22);
+        AddHealthBar(root, out var fillMesh, out var fill, new Color("#9a8f86"), 0.85f, corpse.Hp, corpse.MaxHp);
+        AddLabel(root, loc.T(corpse.NameKey), 1.12f, new Color("#cbbfae"), 22);
 
         if (animate)
         {
@@ -406,11 +616,12 @@ public partial class RoomView : Node3D
         var label = new Label3D
         {
             Text = text,
+            Font = Kerk.HeadingBold(),
             FontSize = fontSize,
             PixelSize = 0.0048f,
             Modulate = color,
-            OutlineSize = 8,
-            OutlineModulate = new Color("#070a10"),
+            OutlineSize = 9,
+            OutlineModulate = new Color("#0b0709"),
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
             Position = new Vector3(0, y, 0.03f)

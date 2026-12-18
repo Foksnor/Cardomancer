@@ -58,9 +58,10 @@ public partial class SlotView : Control
     private System.Action<CardView>? _onUnhover;
 
     private float _glow;
-    private Color _glowColor = new("#e0b341");
+    private Color _glowColor = new("#e8c36a");
     private Tween? _glowTween;
     private Tween? _scaleTween;
+    private double _flameTime;
 
     public static readonly Vector2 SlotSize = new(154, 126);
     public static readonly Vector2 CardSize = CardView.FullSize * (float)Anim.SlotCardScale;
@@ -81,20 +82,23 @@ public partial class SlotView : Control
         MouseFilter = MouseFilterEnum.Ignore;
         PivotOffset = SlotSize * 0.5f;
 
-        _slotLabel = new Label { Text = loc.T("ui.slot_number", slotIndex + 1), Position = new Vector2(100, 4), Size = new Vector2(52, 14), MouseFilter = MouseFilterEnum.Ignore, HorizontalAlignment = HorizontalAlignment.Center };
+        _slotLabel = new Label { Text = loc.T("ui.slot_number", slotIndex + 1), Position = new Vector2(99, 4), Size = new Vector2(54, 15), MouseFilter = MouseFilterEnum.Ignore, HorizontalAlignment = HorizontalAlignment.Center };
+        _slotLabel.AddThemeFontOverride("font", Kerk.HeadingBold());
         _slotLabel.AddThemeFontSizeOverride("font_size", 9);
-        _slotLabel.AddThemeColorOverride("font_color", new Color("#8b97a8"));
+        _slotLabel.AddThemeColorOverride("font_color", Kerk.Muted);
 
-        _enhanceIcon = new TextureRect { Position = new Vector2(119, 36), Size = new Vector2(14, 14), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
+        _enhanceIcon = new TextureRect { Position = new Vector2(119, 38), Size = new Vector2(14, 14), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
         _enhanceLabel = new Label
         {
-            Position = new Vector2(99, 53),
-            Size = new Vector2(54, 52),
+            Position = new Vector2(99, 55),
+            Size = new Vector2(54, 44),
             MouseFilter = MouseFilterEnum.Ignore,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        _enhanceLabel.AddThemeFontSizeOverride("font_size", 8);
+        _enhanceLabel.AddThemeFontOverride("font", Kerk.BodyBold());
+        _enhanceLabel.AddThemeFontSizeOverride("font_size", 9);
+        SetProcess(true);
 
         _cardClip = new Control
         {
@@ -276,8 +280,14 @@ public partial class SlotView : Control
         {
             _enhanceIcon.Visible = false;
             _enhanceLabel.Text = _loc.T("ui.no_enhancement");
-            _enhanceLabel.AddThemeColorOverride("font_color", new Color("#5f6b7c"));
+            _enhanceLabel.AddThemeColorOverride("font_color", new Color("#9c8b74"));
         }
+        QueueRedraw();
+    }
+
+    public override void _Process(double delta)
+    {
+        _flameTime += delta;
         QueueRedraw();
     }
 
@@ -332,34 +342,62 @@ public partial class SlotView : Control
     {
         var bay = BayRect;
 
-        // Drag glow sits around and inside the card-shaped bay.
+        // Carved oak choir-stall housing around the candlelit niche.
+        var housing = new StyleBoxFlat
+        {
+            BgColor = new Color("#2a1a12"),
+            BorderColor = Kerk.OakEdge,
+            BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 5, CornerRadiusTopRight = 5, CornerRadiusBottomLeft = 4, CornerRadiusBottomRight = 4
+        };
+        DrawStyleBox(housing, new Rect2(0f, 0f, 98f, 126f));
+        DrawRect(new Rect2(2f, 118f, 94f, 6f), new Color(0.05f, 0.03f, 0.03f, 0.55f));
+        KerkDraw.Arch(this, new Rect2(bay.Position.X + 2f, bay.Position.Y + 2f, bay.Size.X - 4f, bay.Size.Y - 4f), new Color("#0b0708"), Kerk.WithAlpha(Kerk.GoldDeep, 0.7f), 1.2f, 0.16f);
+
+        // Drag glow sits around and inside the card-shaped niche.
         float drag = _dragGlowAmount;
         float drop = _dropHighlight ? 1f : 0f;
         if (drag > 0.001f || drop > 0.001f)
         {
             float glow = Mathf.Max(drag * 0.85f, drop);
-            DrawRect(bay.Grow(2f), WithAlpha(Anim.SlotGlowColor, Anim.SlotGlowOuterAlpha * glow), false, 6f);
-            DrawRect(bay.Grow(1f), WithAlpha(Anim.SlotDropColor, Anim.SlotGlowInnerAlpha * glow), false, 3f);
-            DrawRect(bay, WithAlpha(Anim.SlotDropColor, (Anim.SlotGlowFillAlpha + (Anim.SlotDropFillAlpha - Anim.SlotGlowFillAlpha) * drop) * glow));
+            var halo = new StyleBoxFlat
+            {
+                BgColor = new Color(0, 0, 0, 0),
+                BorderColor = WithAlpha(Anim.SlotGlowColor, Anim.SlotGlowOuterAlpha * glow),
+                BorderWidthLeft = 6, BorderWidthRight = 6, BorderWidthTop = 6, BorderWidthBottom = 6,
+                CornerRadiusTopLeft = 6, CornerRadiusTopRight = 6, CornerRadiusBottomLeft = 4, CornerRadiusBottomRight = 4
+            };
+            DrawStyleBox(halo, bay.Grow(2f));
+            KerkDraw.Arch(this, bay, WithAlpha(Anim.SlotDropColor, (Anim.SlotGlowFillAlpha + (Anim.SlotDropFillAlpha - Anim.SlotGlowFillAlpha) * drop) * glow), null, 1f, 0.16f);
         }
 
-        DrawRect(bay, Anim.SlotBayColor);
-        DrawRect(new Rect2(bay.Position.X + 1f, bay.Position.Y + 1f, bay.Size.X - 2f, 5f), new Color(0.02f, 0.03f, 0.05f, 0.55f));
+        KerkDraw.Arch(this, bay, Kerk.WithAlpha(new Color("#0c0809"), 0.55f), null, 1f, 0.16f);
+        if (_dropHighlight)
+            KerkDraw.Arch(this, bay.Grow(1f), new Color(0, 0, 0, 0), Anim.SlotDropColor, 2.6f, 0.16f);
+        else
+            KerkDraw.Arch(this, bay, new Color(0, 0, 0, 0), Kerk.WithAlpha(Kerk.Brass, 0.72f), 1.4f, 0.16f);
 
         if (_glow > 0.001f)
         {
-            DrawRect(bay, WithAlpha(_glowColor, _glow * Anim.SlotPulseFillAlpha));
-            DrawRect(bay.Grow(1f), WithAlpha(_glowColor, _glow * Anim.SlotPulseBorderAlpha), false, 2f + 2f * _glow);
+            KerkDraw.Arch(this, bay.Grow(-1f), WithAlpha(_glowColor, _glow * Anim.SlotPulseFillAlpha), null, 1f, 0.16f);
+            KerkDraw.Arch(this, bay.Grow(2f), new Color(0, 0, 0, 0), WithAlpha(_glowColor, _glow * Anim.SlotPulseBorderAlpha), 2.5f + 2f * _glow, 0.16f);
         }
 
-        Color border = _dropHighlight ? Anim.SlotDropColor : Anim.SlotBorderColor;
-        DrawRect(bay, border, false, _dropHighlight ? 2.5f : 1f);
+        // Warm candlelight rising from the niche floor.
+        KerkDraw.Glow(this, new Vector2(bay.Position.X + bay.Size.X * 0.5f, bay.Position.Y + bay.Size.Y - 14f), bay.Size.X * 0.62f, Kerk.WithAlpha(Kerk.Candle, 0.11f + 0.03f * Mathf.Sin((float)_flameTime * 2.1f + SlotIndex)), 6);
 
         if (_def == null && _text != null)
         {
-            var font = ThemeDB.FallbackFont;
+            var font = Kerk.Body();
             DrawString(font, new Vector2(bay.Position.X, bay.Position.Y + bay.Size.Y * 0.5f + 4f),
-                _loc.T("ui.empty_slot"), HorizontalAlignment.Center, bay.Size.X, 10, Anim.SlotEmptyTextColor);
+                _loc.T("ui.empty_slot"), HorizontalAlignment.Center, bay.Size.X, 12, Kerk.Muted);
+            KerkDraw.Diamond(this, new Vector2(bay.Position.X + bay.Size.X * 0.5f, bay.Position.Y + bay.Size.Y * 0.5f - 16f), 4f, Kerk.WithAlpha(Kerk.Brass, 0.35f));
         }
+
+        // Carved side pilaster, small gilt rule under the slot number, and a candle sconce.
+        DrawRect(new Rect2(95f, 5f, 1.5f, 116f), Kerk.WithAlpha(Kerk.OakEdge, 0.85f));
+        DrawRect(new Rect2(97f, 5f, 1f, 116f), new Color(0f, 0f, 0f, 0.5f));
+        KerkDraw.OrnamentRule(this, new Vector2(101f, 22f), new Vector2(150f, 22f), Kerk.WithAlpha(Kerk.Brass, 0.65f), 1f);
+        KerkDraw.Candle(this, new Vector2(127f, 125f), 10f, (float)_flameTime * 5.2f + SlotIndex * 1.7f, 0.78f);
     }
 }
