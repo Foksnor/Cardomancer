@@ -39,8 +39,11 @@ public partial class GameRoot : Control
 
     private Control _fxLayer = null!;
     private Control _overlayLayer = null!;
-    private PanelContainer _tooltip = null!;
+    private TooltipPanel _tooltip = null!;
     private VBoxContainer _tooltipBox = null!;
+    private Font _tooltipTitleFont = null!;
+    private Font _tooltipBodyFont = null!;
+    private Font _tooltipBoldFont = null!;
 
     private Control _pileOverlay = null!;
     private Label _pileTitle = null!;
@@ -324,27 +327,21 @@ public partial class GameRoot : Control
 
     private void BuildTooltip()
     {
-        _tooltip = new PanelContainer { Visible = false, MouseFilter = MouseFilterEnum.Ignore, ZIndex = 100, CustomMinimumSize = new Vector2(380, 0) };
-        var style = new StyleBoxFlat
+        _tooltipBodyFont = ThemeDB.FallbackFont;
+        _tooltipBoldFont = TooltipStyle.CreateBoldFont(_tooltipBodyFont);
+        _tooltipTitleFont = TooltipStyle.CreateTitleFont();
+
+        _tooltip = new TooltipPanel { Visible = false, MouseFilter = MouseFilterEnum.Ignore, ZIndex = 100 };
+        var margins = new StyleBoxEmpty
         {
-            BgColor = new Color("#0c1220"),
-            BorderColor = GoldColor,
-            BorderWidthLeft = 1,
-            BorderWidthRight = 1,
-            BorderWidthTop = 1,
-            BorderWidthBottom = 1,
-            CornerRadiusTopLeft = 5,
-            CornerRadiusTopRight = 5,
-            CornerRadiusBottomLeft = 5,
-            CornerRadiusBottomRight = 5,
-            ContentMarginLeft = 12,
-            ContentMarginRight = 12,
-            ContentMarginTop = 10,
-            ContentMarginBottom = 10
+            ContentMarginLeft = TooltipStyle.PanelMarginX,
+            ContentMarginRight = TooltipStyle.PanelMarginX,
+            ContentMarginTop = TooltipStyle.PanelMarginTop,
+            ContentMarginBottom = TooltipStyle.PanelMarginBottom
         };
-        _tooltip.AddThemeStyleboxOverride("panel", style);
-        _tooltipBox = new VBoxContainer();
-        _tooltipBox.AddThemeConstantOverride("separation", 4);
+        _tooltip.AddThemeStyleboxOverride("panel", margins);
+        _tooltipBox = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        _tooltipBox.AddThemeConstantOverride("separation", 6);
         _tooltip.AddChild(_tooltipBox);
         AddChild(_tooltip);
     }
@@ -2440,34 +2437,52 @@ public partial class GameRoot : Control
     private void ShowTooltip(CardDef def, Rect2 anchor)
     {
         ClearChildren(_tooltipBox);
-        _tooltipBox.AddChild(MakeLabel(_cardText.Name(def), 17, TextColor));
-        _tooltipBox.AddChild(MakeLabel(_loc.T("ui.tooltip_rarity", _cardText.Rarity(def)), 12, IconLibrary.RarityColor(def.Rarity)));
-        _tooltipBox.AddChild(MakeLabel($"{_loc.T("ui.tooltip_target")}: {_cardText.TargetLine(def)}", 13, new Color("#cfd8e3"), wrap: true, minWidth: 356));
 
-        _tooltipBox.AddChild(MakeLabel(_loc.T("ui.tooltip_steps"), 12, GoldColor));
-        int number = 1;
+        string rarity = def.Rarity ?? "";
+        string footer = string.IsNullOrWhiteSpace(rarity) ? "" : _cardText.Rarity(def);
+        _tooltip.Configure(TooltipStyle.OutlineColor(rarity), footer, TooltipStyle.FooterColor(rarity), _tooltipBoldFont);
+
+        // Title: centered, uppercase, bold serif.
+        var title = new Label
+        {
+            Text = _cardText.Name(def).ToUpperInvariant(),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(TooltipStyle.ContentWidth, 0),
+            MouseFilter = MouseFilterEnum.Ignore
+        };
+        title.AddThemeFontOverride("font", _tooltipTitleFont);
+        title.AddThemeFontSizeOverride("font_size", TooltipStyle.TitleFontSize);
+        title.AddThemeColorOverride("font_color", TooltipStyle.TitleColor);
+        _tooltipBox.AddChild(title);
+
+        // One colored banner per effect step.
         foreach (var step in def.Steps)
         {
-            _tooltipBox.AddChild(MakeLabel($"{number}. {_cardText.StepText(step)}", 13, new Color("#dbe3ed"), wrap: true, minWidth: 356));
-            number++;
+            var banner = new EffectBanner();
+            _tooltipBox.AddChild(banner);
+            banner.Configure(step, def.TargetRule, _cardText.StepText(step), _tooltipBodyFont, _tooltipBoldFont);
         }
 
-        var glossary = _cardText.GlossaryLines(def);
-        if (glossary.Count > 0)
+        // Secondary grey text: target rule and glossary lines.
+        var secondary = new List<string> { _cardText.TargetLine(def) };
+        secondary.AddRange(_cardText.GlossaryLines(def));
+        if (secondary.Count > 0)
         {
-            _tooltipBox.AddChild(MakeLabel(_loc.T("ui.tooltip_words"), 12, GoldColor));
-            foreach (var line in glossary)
-                _tooltipBox.AddChild(MakeLabel(line, 12, MutedColor, wrap: true, minWidth: 356));
+            if (def.Steps.Count > 0)
+                _tooltipBox.AddChild(new Control { CustomMinimumSize = new Vector2(0, 2), MouseFilter = MouseFilterEnum.Ignore });
+            var secondaryText = new TooltipText { MouseFilter = MouseFilterEnum.Ignore };
+            _tooltipBox.AddChild(secondaryText);
+            secondaryText.Configure(string.Join("\n", secondary), TooltipStyle.ContentWidth, TooltipStyle.SecondaryFontSize,
+                TooltipStyle.SecondaryTextColor, boldKeywords: false, _tooltipBodyFont, _tooltipBoldFont);
         }
-        var rulesSpacer = new Control { CustomMinimumSize = new Vector2(0, 2) };
-        _tooltipBox.AddChild(rulesSpacer);
-        _tooltipBox.AddChild(MakeLabel(_loc.T("ui.tooltip_rules_words"), 11, new Color("#8493a8"), wrap: true, minWidth: 356));
 
         _tooltip.Visible = true;
         _tooltip.ResetSize();
         Vector2 size = _tooltip.GetCombinedMinimumSize();
         _tooltip.Size = size;
         _tooltip.Position = PlaceTooltip(anchor, size);
+        _tooltip.QueueRedraw();
     }
 
     private void HideTooltip()
