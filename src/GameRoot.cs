@@ -65,6 +65,8 @@ public partial class GameRoot : Control
 
     // Input lock and animation state.
     private bool _inputLocked;
+    private Tween? _drawBumpTween;
+    private Tween? _discardBumpTween;
     private CardView? _liftCard;
     private int _liftSlot = -1;
     private Vector2 _liftHome;
@@ -462,12 +464,37 @@ public partial class GameRoot : Control
         HideTooltip();
     }
 
-    private void StartNewRun()
+    private async void StartNewRun()
     {
+        if (_inputLocked) return;
         ulong seed = (ulong)System.DateTime.UtcNow.Ticks ^ ((ulong)(uint)System.Guid.NewGuid().GetHashCode() << 32);
-        _state = _engine.NewGame(seed);
+        var state = _engine.NewGame(seed);
         HideOverlays();
-        Refresh();
+        ClearLiftImmediate();
+        _state = state;
+        LockInput(true);
+        try
+        {
+            // Deal the opening hand from the draw pile, then show the real state.
+            var display = SaveSerializer.Clone(state);
+            var player = _engine.Player(display)!;
+            var hand = player.Hand.Select(CopyCard).ToList();
+            player.Hand.Clear();
+            int n = hand.Count;
+            for (int i = 0; i < n; i++)
+                player.DrawPile.Add(new CardInstance { Uid = -1000 - i, DefId = hand[i].DefId });
+            SyncBoard(display, animate: false);
+            await PlayDealAnimationAsync(display, hand, 0, n);
+        }
+        catch (System.Exception ex)
+        {
+            GD.PushError("Deal animation failed: " + ex);
+        }
+        finally
+        {
+            LockInput(false);
+            Refresh();
+        }
     }
 
     private void OnResumePressed()
@@ -546,22 +573,25 @@ public partial class GameRoot : Control
         try
         {
             var start = SaveSerializer.Clone(_state);
-            List<AnimFrame> frames = Record(() => _engine.EndTurn(_state), skipDrawFrames: false);
+            List<AnimFrame> turnFrames = Record(() => _engine.EndTurn(_state));
 
             bool roundComplete = _state.Phase == Phases.RoundComplete;
             int completedTurn = _state.Turn;
+            List<AnimFrame> drawFrames = new();
             if (roundComplete)
             {
                 // Save after the full round (with random state), then draw for the next turn.
                 TrySave();
-                _engine.StartNextTurn(_state);
+                drawFrames = Record(() => _engine.StartNextTurn(_state, new List<GameEvent>()));
             }
             else
             {
                 TrySave();
             }
 
-            await PlayTimelineAsync(start, frames, preview: false);
+            await PlayTimelineAsync(start, turnFrames, preview: false);
+            if (drawFrames.Count > 0)
+                await PlayDrawFramesAsync(drawFrames, preview: false);
             ClearLiftImmediate();
             LockInput(false);
             Refresh();
@@ -598,8 +628,13 @@ public partial class GameRoot : Control
         {
             var start = SaveSerializer.Clone(_state);
             // PreviewTurn runs End Turn and the next draw on a deep copy. The real state is not changed.
-            List<AnimFrame> frames = Record(() => _engine.PreviewTurn(_state), skipDrawFrames: true);
-            await PlayTimelineAsync(start, frames, preview: true);
+            List<AnimFrame> allFrames = Record(() => _engine.PreviewTurn(_state));
+            int drawStart = allFrames.FindIndex(f => f.Event.Key == "event.turn_start");
+            List<AnimFrame> turnFrames = drawStart >= 0 ? allFrames.GetRange(0, drawStart) : allFrames;
+            List<AnimFrame> drawFrames = drawStart >= 0 ? allFrames.GetRange(drawStart, allFrames.Count - drawStart) : new();
+            await PlayTimelineAsync(start, turnFrames, preview: true);
+            if (drawFrames.Count > 0)
+                await PlayDrawFramesAsync(drawFrames, preview: true);
             ClearLiftImmediate();
             LockInput(false);
             Refresh();
@@ -615,13 +650,11 @@ public partial class GameRoot : Control
         }
     }
 
-    private List<AnimFrame> Record(Action action, bool skipDrawFrames)
+    private List<AnimFrame> Record(Action action)
     {
         var frames = new List<AnimFrame>();
         _engine.EventObserver = (ev, st) =>
         {
-            if (skipDrawFrames && (ev.Key == "event.turn_start" || ev.Key == "event.reshuffle" || ev.Key == "event.draw"))
-                return;
             frames.Add(new AnimFrame(ev, SaveSerializer.Clone(st)));
         };
         try
@@ -808,15 +841,29 @@ public partial class GameRoot : Control
             case "event.discard_hand":
             {
                 var actor = FindActorByName(before, Arg(ev, 0));
-                SyncBoard(after, animate: true);
-                await WaitSeconds(actor != null && actor.Kind == ActorKinds.Player ? Anim.HandDiscard : Anim.EventBeat * 0.5);
+                if (actor != null && actor.Kind == ActorKinds.Player)
+                {
+                    await PlayHandToDiscardAsync(before, after);
+                }
+                else
+                {
+                    SyncBoard(after, animate: true);
+                    await WaitSeconds(Anim.EventBeat * 0.5);
+                }
                 return;
             }
             case "event.discard_card":
             {
                 var actor = FindActorByName(before, Arg(ev, 0));
-                SyncBoard(after, animate: true);
-                await WaitSeconds(actor != null && actor.Kind == ActorKinds.Player ? Anim.HandDiscard : Anim.EventBeat * 0.5);
+                if (actor != null && actor.Kind == ActorKinds.Player)
+                {
+                    await PlayHandToDiscardAsync(before, after);
+                }
+                else
+                {
+                    SyncBoard(after, animate: true);
+                    await WaitSeconds(Anim.EventBeat * 0.5);
+                }
                 return;
             }
             case "event.death":
@@ -989,6 +1036,240 @@ public partial class GameRoot : Control
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------------ piles and dealing
+
+    private Vector2 DrawPileCenter => _drawBtn.Position + _drawBtn.Size * 0.5f;
+    private Vector2 DiscardPileCenter => _discardBtn.Position + _discardBtn.Size * 0.5f;
+
+    private void BumpPileButton(Button button)
+    {
+        if (!GodotObject.IsInstanceValid(button)) return;
+        bool isDraw = ReferenceEquals(button, _drawBtn);
+        Tween? old = isDraw ? _drawBumpTween : _discardBumpTween;
+        if (old != null && GodotObject.IsInstanceValid(old)) old.Kill();
+        button.PivotOffset = button.Size * 0.5f;
+        button.Scale = Vector2.One;
+        var tween = button.CreateTween();
+        tween.TweenProperty(button, "scale", new Vector2(1.07f, 1.07f), Anim.PileBumpTime * 0.4).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(button, "scale", Vector2.One, Anim.PileBumpTime * 0.6).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        if (isDraw) _drawBumpTween = tween;
+        else _discardBumpTween = tween;
+    }
+
+    private static Vector2 BezierPoint(Vector2 start, Vector2 control, Vector2 end, float t)
+    {
+        return start.Lerp(control, t).Lerp(control.Lerp(end, t), t);
+    }
+
+    private async Task FlyCardAlongArcAsync(CardView view, Vector2 startCenter, Vector2 endCenter, float arcLift, float startScale, float endScale, float startAlpha, float endAlpha, float startRotation, float endRotation, double flyTime, double delay)
+    {
+        if (delay > 0) await WaitSeconds(delay);
+        if (!GodotObject.IsInstanceValid(view)) return;
+        Vector2 control = (startCenter + endCenter) * 0.5f + new Vector2(0, -arcLift);
+        view.PivotOffset = CardView.FullSize * 0.5f;
+        var tween = view.CreateTween();
+        tween.TweenMethod(Callable.From<float>(t =>
+        {
+            if (!GodotObject.IsInstanceValid(view)) return;
+            Vector2 center = BezierPoint(startCenter, control, endCenter, t);
+            view.Position = center - CardView.FullSize * 0.5f;
+            view.Scale = Vector2.One * Mathf.Lerp(startScale, endScale, t);
+            view.Rotation = Mathf.Lerp(startRotation, endRotation, t);
+            view.Modulate = new Color(1, 1, 1, Mathf.Lerp(startAlpha, endAlpha, t));
+        }), 0f, 1f, flyTime);
+        await ToSignal(tween, Tween.SignalName.Finished);
+    }
+
+    /// <summary>Cards leaving the player's hand fly to the discard pile one by one.</summary>
+    private async Task PlayHandToDiscardAsync(GameState before, GameState after)
+    {
+        var beforePlayer = _engine.Player(before);
+        var afterPlayer = _engine.Player(after);
+        if (beforePlayer == null || afterPlayer == null)
+        {
+            SyncBoard(after, animate: true);
+            return;
+        }
+
+        var afterUids = new HashSet<int>(afterPlayer.Hand.Select(c => c.Uid));
+        var leaving = beforePlayer.Hand.Where(c => !afterUids.Contains(c.Uid)).ToList();
+        var flights = new List<CardView>();
+        foreach (var card in leaving)
+        {
+            if (!_handViews.TryGetValue(card.Uid, out var view)) continue;
+            _handViews.Remove(card.Uid);
+            KillHandTween(card.Uid);
+            _handArea.RemoveChild(view);
+            _fxLayer.AddChild(view);
+            view.MouseFilter = MouseFilterEnum.Ignore;
+            view.Visible = true;
+            view.Modulate = Colors.White;
+            view.Rotation = 0f;
+            view.Scale = Vector2.One;
+            view.PivotOffset = CardView.FullSize * 0.5f;
+            view.ZIndex = 40 + flights.Count;
+            flights.Add(view);
+        }
+
+        SyncBoard(after, animate: true);
+        int finalDiscard = afterPlayer.Discard.Count;
+        int baseDiscard = Math.Max(0, finalDiscard - flights.Count);
+        _discardBtn.Text = _loc.T("ui.discard_pile", baseDiscard.ToString());
+        if (flights.Count == 0) return;
+
+        Vector2 target = DiscardPileCenter;
+        int arrived = 0;
+        var tasks = new List<Task>();
+        for (int i = 0; i < flights.Count; i++)
+        {
+            var view = flights[i];
+            Vector2 startCenter = view.Position + CardView.FullSize * 0.5f;
+            double delay = Anim.PileDiscardStagger * i;
+            tasks.Add(RunDiscardFlightAsync(view, startCenter, target, delay, () =>
+            {
+                arrived++;
+                _discardBtn.Text = _loc.T("ui.discard_pile", (baseDiscard + arrived).ToString());
+                BumpPileButton(_discardBtn);
+            }));
+        }
+        await Task.WhenAll(tasks);
+        _discardBtn.Text = _loc.T("ui.discard_pile", finalDiscard.ToString());
+    }
+
+    private async Task RunDiscardFlightAsync(CardView view, Vector2 startCenter, Vector2 targetCenter, double delay, Action onArrive)
+    {
+        try
+        {
+            await FlyCardAlongArcAsync(view, startCenter, targetCenter, Anim.DiscardArcLift,
+                1f, Anim.PileEndScale, 1f, Anim.PileFadeAlpha, 0f, 0.18f, Anim.PileDiscardFlight, delay);
+        }
+        finally
+        {
+            if (GodotObject.IsInstanceValid(view)) view.QueueFree();
+        }
+        onArrive();
+    }
+
+    /// <summary>Plays the start-of-turn draw: turn start, optional reshuffle, then cards dealt from the draw pile.</summary>
+    private async Task PlayDrawFramesAsync(List<AnimFrame> drawFrames, bool preview)
+    {
+        if (drawFrames.Count == 0) return;
+        var firstPlayer = _engine.Player(drawFrames[0].After);
+        if (firstPlayer == null) return;
+        string playerName = _loc.T(firstPlayer.NameKey);
+
+        var turnStartFrame = drawFrames[0];
+        SetEventStatus(turnStartFrame.Event, preview);
+        SyncBoard(turnStartFrame.After, animate: true);
+        await WaitSeconds(Anim.TurnStartBeat);
+
+        int drawIdx = drawFrames.FindIndex(f => f.Event.Key == "event.draw" && Arg(f.Event, 0) == playerName);
+        AnimFrame? reshuffleFrame = null;
+        for (int i = drawIdx - 1; i >= 0; i--)
+        {
+            if (drawFrames[i].Event.Key == "event.reshuffle" && Arg(drawFrames[i].Event, 0) == playerName)
+            {
+                reshuffleFrame = drawFrames[i];
+                break;
+            }
+        }
+        if (reshuffleFrame != null)
+        {
+            SetEventStatus(reshuffleFrame.Event, preview);
+            await WaitSeconds(Anim.ReshuffleBeat);
+        }
+        if (drawIdx < 0) return;
+
+        var drawFrame = drawFrames[drawIdx];
+        var afterPlayer = _engine.Player(drawFrame.After);
+        var startPlayer = _engine.Player(turnStartFrame.After);
+        if (afterPlayer == null || startPlayer == null) return;
+        SetEventStatus(drawFrame.Event, preview);
+
+        int handBefore = startPlayer.Hand.Count;
+        var drawnCards = afterPlayer.Hand.Skip(handBefore).Select(CopyCard).ToList();
+        int n = drawnCards.Count;
+        if (n == 0)
+        {
+            SyncBoard(drawFrame.After, animate: true);
+            return;
+        }
+
+        int reshuffleAt = n;
+        if (reshuffleFrame != null)
+        {
+            var reshufflePlayer = _engine.Player(reshuffleFrame.After);
+            if (reshufflePlayer != null)
+                reshuffleAt = Mathf.Clamp(reshufflePlayer.Hand.Count - handBefore, 0, n);
+        }
+
+        // Start from the turn-start state and add each drawn card to the hand when it arrives.
+        var display = SaveSerializer.Clone(turnStartFrame.After);
+        await PlayDealAnimationAsync(display, drawnCards, handBefore, reshuffleAt);
+    }
+
+    private async Task PlayDealAnimationAsync(GameState display, List<CardInstance> drawnCards, int baseHandCount, int reshuffleAt)
+    {
+        int n = drawnCards.Count;
+        if (n == 0) return;
+        var tasks = new List<Task>();
+        for (int i = 0; i < n; i++)
+        {
+            int index = i;
+            tasks.Add(DealCardAsync(display, drawnCards[i], baseHandCount, index, reshuffleAt));
+        }
+        await Task.WhenAll(tasks);
+        await WaitSeconds(Anim.HandShift);
+    }
+
+    private async Task DealCardAsync(GameState display, CardInstance card, int baseHandCount, int index, int reshuffleAt)
+    {
+        double delay = Anim.PileDrawStagger * index;
+        if (delay > 0) await WaitSeconds(delay);
+        var player = _engine.Player(display);
+        if (player == null) return;
+
+        if (index == reshuffleAt)
+        {
+            // The draw pile is empty: move the discard pile into it (counts only; the real shuffle is in the state).
+            int moved = player.Discard.Count;
+            player.Discard.Clear();
+            player.DrawPile.Clear();
+            for (int i = 0; i < moved; i++)
+                player.DrawPile.Add(new CardInstance { Uid = -2000 - i, DefId = "strike" });
+            _discardBtn.Text = _loc.T("ui.discard_pile", "0");
+            _drawBtn.Text = _loc.T("ui.draw_pile", player.DrawPile.Count.ToString());
+            BumpPileButton(_discardBtn);
+        }
+
+        if (player.DrawPile.Count > 0)
+            player.DrawPile.RemoveAt(player.DrawPile.Count - 1);
+        _drawBtn.Text = _loc.T("ui.draw_pile", player.DrawPile.Count.ToString());
+        BumpPileButton(_drawBtn);
+
+        int arrivalIndex = baseHandCount + index;
+        Vector2 targetPos = HandSlotPos(arrivalIndex, arrivalIndex + 1);
+        Vector2 targetCenter = targetPos + CardView.FullSize * 0.5f;
+        Vector2 pileCenter = DrawPileCenter;
+
+        var view = new CardView { MouseFilter = MouseFilterEnum.Ignore, ZIndex = 40 + index };
+        _fxLayer.AddChild(view);
+        view.Setup(_data.Card(card), _cardText, compact: false);
+        view.Size = CardView.FullSize;
+        view.PivotOffset = CardView.FullSize * 0.5f;
+        view.Position = pileCenter - CardView.FullSize * 0.5f;
+        view.Scale = Vector2.One * Anim.PileEndScale;
+        view.Rotation = -0.22f;
+        view.Modulate = new Color(1, 1, 1, Anim.PileFadeAlpha);
+
+        await FlyCardAlongArcAsync(view, pileCenter, targetCenter, Anim.DrawArcLift,
+            Anim.PileEndScale, 1f, Anim.PileFadeAlpha, 1f, -0.22f, 0f, Anim.PileDrawFlight, 0);
+
+        if (GodotObject.IsInstanceValid(view)) view.QueueFree();
+        player.Hand.Add(new CardInstance { Uid = card.Uid, DefId = card.DefId });
+        SyncBoard(display, animate: true);
     }
 
     private static void CopyActor(ActorState? src, ActorState? dst)
@@ -1182,26 +1463,59 @@ public partial class GameRoot : Control
         _lastDragMouse = _mousePos;
         _dragVelocityX = 0f;
         _dragTilt = 0f;
-        var player = _engine.Player(_state!);
-        int count = player?.Hand.Count ?? 1;
+        int handCount = _engine.Player(_state!)?.Hand.Count ?? 1;
         _dragOverHand = IsOverHand(_mousePos);
-        _dragInsert = ComputeDragInsert(handIndex, count);
+        _dragInsert = Mathf.Clamp(handIndex, 0, Math.Max(0, handCount - 1));
+        UpdateDragInsertFromMouse();
         ApplyDragPreview();
         UpdateSlotHover();
     }
 
-    private int ComputeDragInsert(int dragIndex, int handCount)
+    /// <summary>
+    /// Recomputes the hand insertion slot. Moving right triggers when the dragged card center
+    /// crosses the left 25% line of the next displayed card; moving left triggers when it crosses
+    /// the right 25% line of the previous displayed card. This gives a 25% threshold from either side.
+    /// </summary>
+    private void UpdateDragInsertFromMouse()
     {
-        int remaining = Math.Max(0, handCount - 1);
-        if (remaining <= 0) return 0;
-        float spacing = HandSpacing(remaining);
-        int insert = 0;
-        for (int k = 0; k < remaining; k++)
+        if (_state == null) return;
+        var player = _engine.Player(_state);
+        if (player == null) return;
+        int n = player.Hand.Count;
+        int remaining = Math.Max(0, n - 1);
+        _dragOverHand = IsOverHand(_mousePos);
+        int insert = Mathf.Clamp(_dragInsert, 0, remaining);
+        if (remaining == 0)
         {
-            float center = HandLeft + k * spacing + CardView.FullSize.X * 0.5f;
-            if (_mousePos.X > center) insert++;
+            _dragInsert = 0;
+            return;
         }
-        return Mathf.Clamp(insert, 0, remaining);
+
+        // The dragged card's center matches the mouse X when it is not lagging behind.
+        float dragCenterX = _dragGhost != null && GodotObject.IsInstanceValid(_dragGhost)
+            ? _dragGhost.Position.X + CardView.FullSize.X * 0.5f
+            : _mousePos.X;
+        float spacing = HandSpacing(n);
+        float width = CardView.FullSize.X;
+        float edge = (float)Anim.DragReorderEdge;
+
+        // Moving right: cross the left 25% threshold of the next displayed card.
+        while (insert < remaining)
+        {
+            float nextCardX = HandLeft + (insert + 1) * spacing;
+            float leftThreshold = nextCardX + width * edge;
+            if (dragCenterX > leftThreshold) insert++;
+            else break;
+        }
+        // Moving left: cross the right 25% threshold of the previous displayed card.
+        while (insert > 0)
+        {
+            float prevCardX = HandLeft + (insert - 1) * spacing;
+            float rightThreshold = prevCardX + width * (1f - edge);
+            if (dragCenterX < rightThreshold) insert--;
+            else break;
+        }
+        _dragInsert = insert;
     }
 
     private void ApplyDragPreview()
@@ -1260,6 +1574,7 @@ public partial class GameRoot : Control
     private async void FinishDrag()
     {
         if (!_dragging || _state == null) return;
+        UpdateDragInsertFromMouse();
         _dragging = false;
         var state = _state;
         var player = _engine.Player(state);
@@ -1292,7 +1607,7 @@ public partial class GameRoot : Control
             }
             else
             {
-                int insert = ComputeDragInsert(handIndex, player.Hand.Count);
+                int insert = _dragInsert;
                 var card = player.Hand[handIndex];
                 player.Hand.RemoveAt(handIndex);
                 insert = Mathf.Clamp(insert, 0, player.Hand.Count);
@@ -1415,20 +1730,11 @@ public partial class GameRoot : Control
         _dragTilt = Mathf.Lerp(_dragTilt, tiltTarget, 1f - Mathf.Exp(-12f * dt));
         _dragGhost.Rotation = _dragTilt;
 
-        bool over = IsOverHand(_mousePos);
-        int handCount = 1;
-        if (_state != null)
-        {
-            var player = _engine.Player(_state);
-            if (player != null) handCount = player.Hand.Count;
-        }
-        int insert = ComputeDragInsert(_dragHandIndex, handCount);
-        if (over != _dragOverHand || insert != _dragInsert)
-        {
-            _dragOverHand = over;
-            _dragInsert = insert;
+        int oldInsert = _dragInsert;
+        bool oldOver = _dragOverHand;
+        UpdateDragInsertFromMouse();
+        if (oldInsert != _dragInsert || oldOver != _dragOverHand)
             ApplyDragPreview();
-        }
         UpdateSlotHover();
     }
 
@@ -1698,6 +2004,7 @@ public partial class GameRoot : Control
         for (int i = 0; i < n; i++)
         {
             var inst = hand[i];
+            bool created = false;
             if (!_handViews.TryGetValue(inst.Uid, out var view))
             {
                 view = new CardView();
@@ -1710,6 +2017,7 @@ public partial class GameRoot : Control
                 view.Unhovered += _ => HideTooltip();
                 view.GuiInput += ev => OnHandCardInput(view, uid, ev);
                 _handViews[uid] = view;
+                created = true;
             }
             if (_dragging && inst.Uid == _dragUid)
             {
@@ -1721,7 +2029,8 @@ public partial class GameRoot : Control
             view.Rotation = 0f;
             view.Scale = Vector2.One;
             Vector2 target = HandSlotPos(i, n);
-            if (animate && view.Position.DistanceTo(target) > 0.5f)
+            // New views appear directly at their slot; existing views slide to it.
+            if (animate && !created && view.Position.DistanceTo(target) > 0.5f)
             {
                 TweenHandView(inst.Uid, view, target);
             }
