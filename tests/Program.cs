@@ -48,6 +48,12 @@ internal static class Program
         Run("save version check and file roundtrip", SaveVersion);
         Run("preview turn uses a copy", PreviewTurn);
         Run("deck requirements", DeckRequirements);
+        Run("test level layout and low health", TestLevelLayout);
+        Run("enemy pattern cycle and intents", PatternCycleAndIntents);
+        Run("archer arrow line, blocking and dodge", ArcherArrow);
+        Run("charger lane mark and rush", ChargerRush);
+        Run("hooker line mark and pull", HookerPull);
+        Run("preview shows intents without changing state", PreviewWarnings);
 
         Console.WriteLine();
         Console.WriteLine($"Tests passed: {_passed}, failed: {_failed}");
@@ -219,7 +225,7 @@ internal static class Program
         Assert(_loc.T("glossary.burn").Contains("run deck"), "Burn glossary must say it removes a card from the run deck");
         Assert(_loc.T("glossary.discard").Contains("discard pile"), "Discard glossary must mention the discard pile");
         // All event keys used by the engine must exist.
-        foreach (var key in new[] { "event.turn_start", "event.draw", "event.reshuffle", "event.discard_hand", "event.play_card", "event.damage", "event.heal", "event.move", "event.pending_draw", "event.discard_card", "event.enhance", "event.corpse_xp", "event.corpse_destroyed", "event.fire_bonus", "event.shock", "event.retrigger", "event.act", "event.place", "event.death", "event.player_down", "event.enemy_phase", "event.win", "event.lost" })
+        foreach (var key in new[] { "event.turn_start", "event.draw", "event.reshuffle", "event.discard_hand", "event.play_card", "event.damage", "event.heal", "event.move", "event.pending_draw", "event.discard_card", "event.enhance", "event.corpse_xp", "event.corpse_destroyed", "event.fire_bonus", "event.shock", "event.retrigger", "event.act", "event.place", "event.death", "event.player_down", "event.enemy_phase", "event.win", "event.lost", "event.aim", "event.pull", "event.miss" })
             Assert(_loc.Has(key), $"Missing event key {key}");
     }
 
@@ -257,12 +263,18 @@ internal static class Program
         Eq(s.SaveVersion, SaveSerializer.CurrentVersion, "save version");
         var p = PlayerOf(s);
         Eq(p.Hand.Count, 7, "player starts with 7 cards");
-        Eq(p.MaxHp, 40, "Knevelaar high health");
+        Eq(p.MaxHp, 18, "Knevelaar low health");
         Eq(p.Slots.Count, 4, "4 active slots");
-        Eq(s.Actors.Count(a => a.Kind == ActorKinds.Enemy), 2, "two enemies");
+        Eq(s.Actors.Count(a => a.Kind == ActorKinds.Enemy), 4, "four enemies in the test level");
         foreach (var e in s.Actors.Where(a => a.Kind == ActorKinds.Enemy))
         {
-            Eq(e.Hand.Count, 7, "enemy draws 7");
+            var tpl = _baseData.CardsFile.EnemyTemplates[e.Template];
+            if (tpl.Deck.Count > 0) Eq(e.Hand.Count, 7, "deck enemy draws 7");
+            else
+            {
+                Eq(e.Hand.Count, 0, "pattern enemy has no hand");
+                Assert(tpl.Pattern.Count > 0, "pattern enemy has a repeating pattern");
+            }
             Assert(e.MaxHp < p.MaxHp, "enemy weaker than Knevelaar");
         }
         var uids = PlayerCards(p).Select(c => c.Uid).ToList();
@@ -1037,7 +1049,7 @@ internal static class Program
         engine.EndTurn(s, events);
         Eq(e.X, 2, "enemy moved 2 cells and stopped in attack range");
         Eq(e.Y, 0, "same row");
-        Eq(p.Hp, 38, "enemy claw hits for 2");
+        Eq(p.Hp, 36, "enemy claw hits for 4");
         Assert(events.Count(ev => ev.Key == "event.move" && ev.Args[0] == "Ghoul") == 2, "two move steps");
 
         // Case 2: stops after 1 cell if attack can already hit there.
@@ -1053,7 +1065,7 @@ internal static class Program
         e2.Hand.Add(NewCard(s2, "claw"));
         engine.EndTurn(s2);
         Eq(e2.X, 2, "enemy stops on first cell where attack hits");
-        Eq(p2.Hp, 38, "attack hits");
+        Eq(p2.Hp, 14, "attack hits");
 
         // Case 3: already in range: no move.
         var s3 = SinglePlayerState(engine, 83);
@@ -1068,7 +1080,7 @@ internal static class Program
         e3.Hand.Add(NewCard(s3, "claw"));
         engine.EndTurn(s3);
         Eq(e3.X, 2, "no move when already in range");
-        Eq(p3.Hp, 38, "attack hits without moving");
+        Eq(p3.Hp, 14, "attack hits without moving");
 
         // Case 4: corpse blocks the direct path, enemy goes around.
         var s4 = SinglePlayerState(engine, 84);
@@ -1086,7 +1098,7 @@ internal static class Program
         Assert(!(e4.X == 3 && e4.Y == 0), "enemy never stands on the corpse");
         Eq(e4.X, 3, "enemy moves around via row 1");
         Eq(e4.Y, 1, "enemy detours");
-        Eq(p4.Hp, 40, "no attack this turn after detour");
+        Eq(p4.Hp, 18, "no attack this turn after detour");
     }
 
     private static void EnemySameRules()
@@ -1106,8 +1118,8 @@ internal static class Program
         e.Slots[0].Card = NewCard(s, "claw");
         var events = new List<GameEvent>();
         engine.EndTurn(s, events);
-        // Shock 3 + Claw 2 = 5.
-        Eq(p.Hp, 40 - 5, "enemy slot enhancement triggers");
+        // Shock 3 + Claw 4 = 7.
+        Eq(p.Hp, 18 - 7, "enemy slot enhancement triggers");
         Eq(e.Slots[0].Charges, 0, "enemy shock charge spent");
         Assert(events.Any(ev => ev.Key == "event.shock" && ev.Args[0] == "Ghoul"), "enemy shock event");
 
@@ -1155,7 +1167,7 @@ internal static class Program
         Eq(s.Corpses[0].Y, 1, "corpse y");
         Eq(s.Corpses[0].Hp, 1, "corpse has 1 HP");
         Assert(!events.Any(ev => ev.Key == "event.act" && ev.Args[0] == "Ghoul"), "dead enemy skipped in turn order");
-        Assert(events.Any(ev => ev.Key == "event.act" && ev.Args[0] == "Carrion Ghoul"), "other enemy still acts");
+        Assert(events.Any(ev => ev.Key == "event.act" && ev.Args[0] == "Archer"), "other enemy still acts");
         Eq(s.Phase, Phases.RoundComplete, "round complete while another enemy lives");
     }
 
@@ -1211,6 +1223,7 @@ internal static class Program
         var p = PlayerOf(s);
         var e1 = s.Actors.First(a => a.Id == "enemy_1");
         var e2 = s.Actors.First(a => a.Id == "enemy_2");
+        s.Actors.RemoveAll(a => a.Kind == ActorKinds.Enemy && !ReferenceEquals(a, e1) && !ReferenceEquals(a, e2));
         foreach (var a in new[] { p, e1, e2 }) ClearCards(a);
         p.X = 1;
         p.Y = 1;
@@ -1228,9 +1241,11 @@ internal static class Program
         Eq(s.Phase, Phases.RoundComplete, "round complete");
         engine.StartNextTurn(s);
 
-        // Next turn: place Cleave? Only e2 remains and is 2 cells away. Move next to it and strike.
+        // Next turn: only e2 remains. Move next to it and strike.
         p.X = 2;
         p.Y = 1;
+        e2.X = 3;
+        e2.Y = 1;
         p.Slots[0].Card = null;
         PutInSlot(s, p, 0, "strike");
         // Remove the first corpse so the test is simple.
@@ -1406,12 +1421,17 @@ internal static class Program
         }
         Assert(!deck.Contains("advance"), "advance is not in the player starting deck");
         foreach (var (id, def) in _baseData.CardsFile.EnemyTemplates)
-            Assert(def.Deck.Any(cardId =>
-            {
-                var d = _baseData.Card(cardId);
-                return d.TargetRule == TargetRule.NearestEnemy && d.Range == 10 &&
-                       d.Steps.Count == 1 && d.Steps[0].Type == StepType.Move && d.Steps[0].Amount == 1;
-            }), $"enemy {id} has a chase move card");
+        {
+            if (def.Deck.Count > 0)
+                Assert(def.Deck.Any(cardId =>
+                {
+                    var d = _baseData.Card(cardId);
+                    return d.TargetRule == TargetRule.NearestEnemy && d.Range == 10 &&
+                           d.Steps.Count == 1 && d.Steps[0].Type == StepType.Move && d.Steps[0].Amount == 1;
+                }), $"enemy {id} has a chase move card");
+            else
+                Assert(def.Pattern.Count >= 3, $"pattern enemy {id} has a repeating pattern");
+        }
         var quick = _baseData.Card("quick_step");
         Eq(quick.TargetRule, TargetRule.NearestEnemy, "quick_step stays auto-targeting");
         Eq(quick.Range, 10, "quick_step range");
@@ -1428,5 +1448,283 @@ internal static class Program
         Assert(deck.Any(id => _baseData.Card(id).Steps.Any(st => st.Type == StepType.EnhanceSlot && st.Enhancement == EnhancementType.Fire)), "fire sigil");
         Assert(deck.Any(id => _baseData.Card(id).Steps.Any(st => st.Type == StepType.EnhanceSlot && st.Enhancement == EnhancementType.Shock)), "shock sigil");
         Assert(deck.Any(id => _baseData.Card(id).Steps.Any(st => st.Type == StepType.EnhanceSlot && st.Enhancement == EnhancementType.Retrigger)), "retrigger sigil");
+    }
+
+    // ------------------------------------------------------------------ prototype enemies
+
+    private static ActorState AddEnemy(GameState s, string id, string template, int x, int y)
+    {
+        var tpl = _baseData.CardsFile.EnemyTemplates[template];
+        var e = new ActorState
+        {
+            Id = id,
+            Kind = ActorKinds.Enemy,
+            Template = template,
+            NameKey = tpl.NameKey,
+            Art = tpl.Art,
+            X = x,
+            Y = y,
+            Hp = tpl.Hp,
+            MaxHp = tpl.Hp
+        };
+        for (int i = 0; i < _baseData.Balance.Slots; i++) e.Slots.Add(new SlotState());
+        s.Actors.Add(e);
+        return e;
+    }
+
+    private static GameState PatternState(GameEngine engine, ulong seed, string template, int ex, int ey, int px, int py)
+    {
+        var s = engine.NewGame(seed);
+        var p = PlayerOf(s);
+        s.Actors.RemoveAll(a => a.Kind == ActorKinds.Enemy);
+        s.Corpses.Clear();
+        ClearCards(p);
+        p.X = px;
+        p.Y = py;
+        AddEnemy(s, "test_enemy", template, ex, ey);
+        return s;
+    }
+
+    private static void TestLevelLayout()
+    {
+        var engine = Engine;
+        var s = engine.NewGame(42);
+        var p = PlayerOf(s);
+        Eq(p.Hp, 18, "player max HP");
+        Eq(p.X, 0, "player start x");
+        Eq(p.Y, 2, "player start y");
+        var templates = s.Actors.Where(a => a.Kind == ActorKinds.Enemy).Select(a => a.Template).ToList();
+        Assert(templates.Contains("ghoul"), "test level has a ghoul");
+        Assert(templates.Contains("archer"), "test level has an archer");
+        Assert(templates.Contains("charger"), "test level has a charger");
+        Assert(templates.Contains("hooker"), "test level has a hooker");
+        Eq(s.Actors.Count(a => a.Kind == ActorKinds.Enemy && a.Template == "ghoul"), 1, "at most one ghoul");
+        foreach (var nameKey in new[] { "actor.archer.name", "actor.charger.name", "actor.hooker.name" })
+            Assert(_loc.Has(nameKey), $"Missing name key {nameKey}");
+        Assert(_baseData.Card("archer_fire").Range == 5, "arrow range");
+        Assert(_baseData.Card("archer_fire").Steps[0].Amount == 4, "arrow damage");
+        Assert(_baseData.Card("charger_rush").Steps[0].Amount == 6, "rush damage");
+        Assert(_baseData.Card("hooker_pull").Steps[0].Amount == 2, "hook pull cells");
+        Eq(p.MaxHp / _baseData.Card("charger_rush").Steps[0].Amount, 3, "three rushes kill the player");
+    }
+
+    private static void PatternCycleAndIntents()
+    {
+        var engine = Engine;
+        var s = PatternState(engine, 601, "archer", 5, 2, 0, 2);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+
+        var moveIntent = engine.IntentFor(s, e)!;
+        Eq(moveIntent.Label, "Line Up", "move intent label");
+        Eq(moveIntent.Icon, "move", "move intent icon");
+        Eq(moveIntent.Cells.Count, 0, "move intent has no danger cells");
+
+        var events = new List<GameEvent>();
+        Assert(engine.EndTurn(s, events), "move turn ends");
+        Eq(e.PatternIndex, 1, "move advances to aim");
+        Eq(e.X, 5, "archer holds distance");
+        Eq(e.Y, 2, "archer lines up on the row");
+        Eq(p.Hp, 18, "no damage on move");
+
+        engine.StartNextTurn(s);
+        events.Clear();
+        var aimIntent = engine.IntentFor(s, e)!;
+        Eq(aimIntent.Label, "Arrow 4", "aim intent previews the arrow and damage");
+        Eq(aimIntent.Cells.Count, 5, "aim intent shows the row line");
+        Assert(aimIntent.Cells.Contains((0, 2)), "aim line reaches the player cell");
+        Assert(engine.EndTurn(s, events), "aim turn ends");
+        Eq(e.PatternIndex, 2, "aim advances to fire");
+        Eq(p.Hp, 18, "no damage on aim");
+        Assert(events.Any(ev => ev.Key == "event.aim"), "aim event");
+
+        engine.StartNextTurn(s);
+        events.Clear();
+        var fireIntent = engine.IntentFor(s, e)!;
+        Eq(fireIntent.Label, "Arrow 4", "fire intent label");
+        Eq(fireIntent.Kind, IntentKind.Damage, "fire intent kind");
+        Eq(fireIntent.Cells.Count, 5, "fire warning cells");
+        Assert(engine.EndTurn(s, events), "fire turn ends");
+        Eq(e.PatternIndex, 0, "fire wraps back to move");
+        Eq(p.Hp, 14, "arrow hits for 4");
+    }
+
+    private static void ArcherArrow()
+    {
+        var engine = Engine;
+
+        // Clear line: the arrow hits the player at range 5.
+        var s = PatternState(engine, 602, "archer", 5, 2, 0, 2);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        e.PatternIndex = 2;
+        e.LineDx = -1;
+        engine.EndTurn(s);
+        Eq(p.Hp, 14, "arrow hits the player in the row");
+        Eq(e.PatternIndex, 0, "fire wraps to move");
+
+        // An enemy in front is the first actor and takes the arrow.
+        var s2 = PatternState(engine, 603, "archer", 5, 2, 0, 2);
+        var p2 = PlayerOf(s2);
+        var e2 = EnemyOf(s2);
+        var blocker = AddEnemy(s2, "blocker", "ghoul", 3, 2);
+        e2.PatternIndex = 2;
+        e2.LineDx = -1;
+        engine.EndTurn(s2);
+        Eq(p2.Hp, 18, "blocker takes the arrow instead of the player");
+        Eq(blocker.Hp, 5, "blocker takes 4 damage");
+
+        // A corpse blocks the arrow.
+        var s3 = PatternState(engine, 604, "archer", 5, 2, 0, 2);
+        var p3 = PlayerOf(s3);
+        var e3 = EnemyOf(s3);
+        s3.Corpses.Add(new CorpseState { Id = s3.NextCorpseId++, X = 3, Y = 2, Hp = 1, MaxHp = 1 });
+        e3.PatternIndex = 2;
+        e3.LineDx = -1;
+        var events = new List<GameEvent>();
+        engine.EndTurn(s3, events);
+        Eq(p3.Hp, 18, "corpse blocks the arrow");
+        Assert(events.Any(ev => ev.Key == "event.miss"), "blocked arrow reports a miss");
+
+        // Stepping out of the row dodges the arrow.
+        var s4 = PatternState(engine, 605, "archer", 5, 2, 0, 1);
+        var p4 = PlayerOf(s4);
+        var e4 = EnemyOf(s4);
+        e4.PatternIndex = 2;
+        e4.LineDx = -1;
+        engine.EndTurn(s4);
+        Eq(p4.Hp, 18, "arrow misses when the player leaves the row");
+        Eq(p4.Y, 1, "player stayed out of the row");
+    }
+
+    private static void ChargerRush()
+    {
+        var engine = Engine;
+
+        // Marking the lane sets the warning and locks the direction.
+        var s = PatternState(engine, 606, "charger", 5, 4, 0, 2);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        engine.EndTurn(s);
+        Eq(e.X, 3, "charger holds the lane start");
+        Eq(e.Y, 4, "charger stays on its own row");
+        Eq(e.PatternIndex, 1, "move advances to mark");
+        engine.StartNextTurn(s);
+        var markIntent = engine.IntentFor(s, e)!;
+        Eq(markIntent.Kind, IntentKind.Damage, "mark intent is a danger warning");
+        Eq(markIntent.Icon, "move_forward", "mark uses rush icon");
+        Assert(markIntent.Label.Contains("6"), "mark label shows damage");
+        Eq(markIntent.Cells.Count, 3, "lane is 3 cells");
+        Assert(markIntent.Cells.Contains((2, 4)) && markIntent.Cells.Contains((0, 4)), "lane cells in the charger row");
+        engine.EndTurn(s);
+        Eq(e.PatternIndex, 2, "mark advances to rush");
+        Eq(e.LineDx, -1, "mark locks lane direction");
+
+        // Player in the lane: rush hits for 6, only the first actor in the lane.
+        var s2 = PatternState(engine, 607, "charger", 3, 2, 0, 2);
+        var p2 = PlayerOf(s2);
+        var e2 = EnemyOf(s2);
+        e2.PatternIndex = 2;
+        e2.LineDx = -1;
+        engine.EndTurn(s2);
+        Eq(p2.Hp, 12, "rush hits the player in the lane");
+        Eq(e2.X, 1, "charger stops before the player");
+
+        // Player leaves the row: rush misses and the charger runs to the lane end.
+        var s3 = PatternState(engine, 608, "charger", 3, 2, 0, 3);
+        var p3 = PlayerOf(s3);
+        var e3 = EnemyOf(s3);
+        e3.PatternIndex = 2;
+        e3.LineDx = -1;
+        var events = new List<GameEvent>();
+        engine.EndTurn(s3, events);
+        Eq(p3.Hp, 18, "rush hits only in its lane");
+        Eq(e3.X, 0, "charger rushes to the end of the lane");
+        Assert(events.Any(ev => ev.Key == "event.miss"), "missed rush reports a miss");
+    }
+
+    private static void HookerPull()
+    {
+        var engine = Engine;
+
+        // Move to the diagonal spot, then mark and pull.
+        var s = PatternState(engine, 609, "hooker", 4, 5, 0, 2);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        engine.EndTurn(s);
+        Eq(e.X, 3, "hooker flanks x");
+        Eq(e.Y, 5, "hooker flanks y");
+        Eq(e.PatternIndex, 1, "move advances to mark");
+        engine.StartNextTurn(s);
+        var markIntent = engine.IntentFor(s, e)!;
+        Eq(markIntent.Kind, IntentKind.Pull, "hook warning is a pull marker");
+        Eq(markIntent.Label, "Hook 2", "hook label shows pull cells");
+        Eq(markIntent.Cells.Count, 3, "diagonal line has 3 cells");
+        Assert(markIntent.Cells.Contains((0, 2)), "hook line reaches the player");
+        engine.EndTurn(s);
+        Eq(e.PatternIndex, 2, "mark advances to pull");
+        Eq(e.LineDx, -1, "hook locks diagonal x");
+        Eq(e.LineDy, -1, "hook locks diagonal y");
+        engine.StartNextTurn(s);
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Eq(p.X, 2, "player pulled 2 cells x");
+        Eq(p.Y, 4, "player pulled 2 cells y");
+        Eq(p.Hp, 18, "hook does no damage");
+        Eq(e.PatternIndex, 0, "pull wraps to move");
+        Assert(events.Any(ev => ev.Key == "event.pull" && ev.Args[1] == "Knevelaar" && ev.Args[2] == "2"), "pull event with 2 cells");
+
+        // Stepping off the line dodges the pull.
+        var s2 = PatternState(engine, 610, "hooker", 3, 5, 1, 2);
+        var p2 = PlayerOf(s2);
+        var e2 = EnemyOf(s2);
+        e2.PatternIndex = 2;
+        e2.LineDx = -1;
+        e2.LineDy = -1;
+        engine.EndTurn(s2);
+        Eq(p2.X, 1, "player out of line stays put x");
+        Eq(p2.Y, 2, "player out of line stays put y");
+        Eq(p2.Hp, 18, "no damage on a missed pull");
+    }
+
+    private static void PreviewWarnings()
+    {
+        var engine = Engine;
+        var s = PatternState(engine, 611, "archer", 5, 2, 0, 2);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        e.PatternIndex = 2;
+        e.LineDx = -1;
+        var intents = engine.Intents(s);
+        Assert(intents.ContainsKey(e.Id), "intents cover every living enemy");
+        Assert(intents[e.Id].Cells.Contains((0, 2)), "warning shows the cell where the arrow lands");
+
+        // Preview shows the hit, but the real state is unchanged.
+        string before = SaveSerializer.Serialize(s);
+        var previewEvents = engine.PreviewTurn(s);
+        Assert(previewEvents.Any(ev => ev.Key == "event.damage" && ev.Args[2] == "Knevelaar"), "preview shows the arrow hit");
+        Eq(SaveSerializer.Serialize(s), before, "preview does not change real state");
+        Eq(e.PatternIndex, 2, "preview does not advance the real pattern");
+        Eq(p.Hp, 18, "preview does not hurt the real player");
+
+        // Dodge in the preview: a Move Left slot moves the player out of the row, so the arrow misses.
+        PutInSlot(s, p, 0, "move_left");
+        e.PatternIndex = 2;
+        before = SaveSerializer.Serialize(s);
+        var dodgeEvents = engine.PreviewTurn(s);
+        Assert(dodgeEvents.Any(ev => ev.Key == "event.move" && ev.Args[0] == "Knevelaar" && ev.Args[2] == "1"), "preview shows the dodge move");
+        Assert(dodgeEvents.Any(ev => ev.Key == "event.miss"), "preview shows the arrow missing");
+        Assert(!dodgeEvents.Any(ev => ev.Key == "event.damage" && ev.Args[2] == "Knevelaar"), "dodged arrow does no damage in preview");
+        Eq(SaveSerializer.Serialize(s), before, "dodge preview does not change real state");
+        Eq(p.Y, 2, "real player did not move");
+
+        // The warning updates after the player actually moves out of the row.
+        engine.EndTurn(s);
+        Eq(p.Y, 1, "player moved out of the row");
+        if (s.Phase == Phases.RoundComplete) engine.StartNextTurn(s);
+        e.LineDx = -1;
+        e.PatternIndex = 2;
+        var afterMove = engine.IntentFor(s, e)!;
+        Assert(!afterMove.Cells.Contains((p.X, p.Y)), "warning no longer covers the player after moving");
     }
 }

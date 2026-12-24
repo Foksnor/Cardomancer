@@ -1029,7 +1029,8 @@ public partial class GameRoot : Control
                         Task flash = Task.CompletedTask;
                         if (victimActor != null)
                         {
-                            lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimActor.X, victimActor.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
+                            if (GameEngine.Distance(dispActor.X, dispActor.Y, victimActor.X, victimActor.Y) <= 1)
+                                lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimActor.X, victimActor.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
                             flash = _room.FlashActorAsync(victimActor.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
                         }
                         else if (victimCorpse != null)
@@ -1049,6 +1050,19 @@ public partial class GameRoot : Control
                             victimCorpse.Hp = Math.Max(0, victimCorpse.Hp - amount);
                     }
                     SyncBoard(display, animate: true);
+                    break;
+                }
+                case "event.pull":
+                {
+                    var victim = FindActorByName(display, Arg(ev, 1));
+                    var snapVictim = FindActorByName(after, Arg(ev, 1));
+                    if (victim != null && snapVictim != null)
+                    {
+                        await _room.MoveActorAsync(victim.Id, snapVictim.X, snapVictim.Y, Anim.MovePerTile);
+                        CopyActor(snapVictim, victim);
+                    }
+                    SyncBoard(display, animate: true);
+                    await WaitSeconds(Anim.EventBeat * 0.6);
                     break;
                 }
                 case "event.player_down":
@@ -1330,6 +1344,10 @@ public partial class GameRoot : Control
         dst.MaxHp = src.MaxHp;
         dst.Xp = src.Xp;
         dst.Alive = src.Alive;
+        dst.Template = src.Template;
+        dst.PatternIndex = src.PatternIndex;
+        dst.LineDx = src.LineDx;
+        dst.LineDy = src.LineDy;
         dst.PendingDraw = src.PendingDraw;
         dst.Hand = src.Hand.Select(CopyCard).ToList();
         dst.DrawPile = src.DrawPile.Select(CopyCard).ToList();
@@ -2719,7 +2737,7 @@ public partial class GameRoot : Control
         }
 
         SyncHand(state, animate);
-        _room.Sync(state, _data, _loc, animate);
+        _room.Sync(state, _data, _loc, animate, _engine.Intents(state));
     }
 
     private void SyncHand(GameState state, bool animate)

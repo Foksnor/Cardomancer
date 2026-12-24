@@ -17,6 +17,8 @@ public partial class RoomView : Node3D
         public MeshInstance3D Ring = null!;
         public QuadMesh HpFillMesh = null!;
         public MeshInstance3D HpFill = null!;
+        public Sprite3D IntentIcon = null!;
+        public Label3D IntentLabel = null!;
         public float HpBarY;
         public bool IsMoving;
     }
@@ -32,8 +34,12 @@ public partial class RoomView : Node3D
 
     private static readonly Color ActorIconColor = Colors.White;
     private static readonly Color CorpseIconColor = new(0.72f, 0.76f, 0.84f, 0.95f);
+    private static readonly Color DangerCellColor = new(0.9f, 0.33f, 0.29f, 0.38f);
+    private static readonly Color PullCellColor = new(0.88f, 0.7f, 0.25f, 0.36f);
+    private static readonly Color MoveIntentColor = new(0.6f, 0.65f, 0.72f, 1f);
 
     private Node3D? _dynamic;
+    private Node3D? _warnRoot;
     private Node3D? _tilesRoot;
     private int _tilesW;
     private int _tilesH;
@@ -131,10 +137,12 @@ public partial class RoomView : Node3D
     }
 
     /// <summary>Updates the room view from a state. animate=true plays death fades and corpse pop-ins.</summary>
-    public void Sync(GameState state, GameData data, Loc loc, bool animate = false)
+    public void Sync(GameState state, GameData data, Loc loc, bool animate = false, IReadOnlyDictionary<string, EnemyIntent>? intents = null)
     {
         if (!_built) BuildStatic();
         if (_dynamic == null) return;
+        _warnRoot ??= new Node3D { Name = "Warnings" };
+        if (_warnRoot.GetParent() == null) _dynamic.AddChild(_warnRoot);
 
         _gridWidth = state.GridWidth;
         _gridHeight = state.GridHeight;
@@ -157,7 +165,9 @@ public partial class RoomView : Node3D
             if (!node.IsMoving)
                 node.Root.Position = CellPosition(actor.X, actor.Y);
             UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, actor.Hp, actor.MaxHp);
+            UpdateIntent(node, actor, intents);
         }
+        ShowWarningCells(intents);
         foreach (var id in _actors.Keys.ToList())
         {
             if (aliveIds.Contains(id)) continue;
@@ -226,6 +236,18 @@ public partial class RoomView : Node3D
         AddHealthBar(visual, out var fillMesh, out var fill, isPlayer ? new Color("#4cc38a") : new Color("#e5534b"), 1.25f, actor.Hp, actor.MaxHp);
         AddLabel(visual, loc.T(actor.NameKey), 1.62f, Colors.White);
 
+        var intentIcon = new Sprite3D
+        {
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            Shaded = false,
+            PixelSize = 0.009f,
+            Position = new Vector3(0, 2.02f, 0),
+            Visible = false
+        };
+        visual.AddChild(intentIcon);
+        var intentLabel = AddLabel(visual, "", 2.3f, MoveIntentColor, 22);
+        intentLabel.Visible = false;
+
         return new ActorNode
         {
             Root = root,
@@ -234,8 +256,69 @@ public partial class RoomView : Node3D
             Ring = ring,
             HpFillMesh = fillMesh,
             HpFill = fill,
+            IntentIcon = intentIcon,
+            IntentLabel = intentLabel,
             HpBarY = 1.25f
         };
+    }
+
+    private static void UpdateIntent(ActorNode node, ActorState actor, IReadOnlyDictionary<string, EnemyIntent>? intents)
+    {
+        EnemyIntent? intent = null;
+        if (actor.Kind == ActorKinds.Enemy && intents != null) intents.TryGetValue(actor.Id, out intent);
+        if (intent == null)
+        {
+            node.IntentIcon.Visible = false;
+            node.IntentLabel.Visible = false;
+            return;
+        }
+        Color color = intent.Kind switch
+        {
+            IntentKind.Damage => new Color("#ff8a7a"),
+            IntentKind.Pull => new Color("#e0b341"),
+            _ => MoveIntentColor
+        };
+        node.IntentIcon.Texture = IconLibrary.Get(intent.Icon);
+        node.IntentIcon.Modulate = color;
+        node.IntentIcon.Visible = true;
+        node.IntentLabel.Text = intent.Label;
+        node.IntentLabel.Modulate = color;
+        node.IntentLabel.Visible = true;
+    }
+
+    private void ShowWarningCells(IReadOnlyDictionary<string, EnemyIntent>? intents)
+    {
+        if (_warnRoot == null) return;
+        foreach (var child in _warnRoot.GetChildren())
+        {
+            _warnRoot.RemoveChild(child);
+            child.QueueFree();
+        }
+        if (intents == null) return;
+
+        var seen = new HashSet<(int, int)>();
+        var mesh = new BoxMesh { Size = new Vector3(0.86f, 0.02f, 0.86f) };
+        foreach (var intent in intents.Values)
+        {
+            if (intent.Kind == IntentKind.Move) continue;
+            var material = new StandardMaterial3D
+            {
+                AlbedoColor = intent.Kind == IntentKind.Pull ? PullCellColor : DangerCellColor,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha
+            };
+            foreach (var cell in intent.Cells)
+            {
+                if (!seen.Add((cell.X, cell.Y))) continue;
+                var marker = new MeshInstance3D
+                {
+                    Mesh = mesh,
+                    MaterialOverride = material,
+                    Position = CellPosition(cell.X, cell.Y) + new Vector3(0, 0.07f, 0)
+                };
+                _warnRoot.AddChild(marker);
+            }
+        }
     }
 
     private CorpseNode CreateCorpseNode(CorpseState corpse, Loc loc, Vector3 position, bool animate)
@@ -401,7 +484,7 @@ public partial class RoomView : Node3D
         }
     }
 
-    private static void AddLabel(Node3D parent, string text, float y, Color color, int fontSize = 28)
+    private static Label3D AddLabel(Node3D parent, string text, float y, Color color, int fontSize = 28)
     {
         var label = new Label3D
         {
@@ -416,5 +499,6 @@ public partial class RoomView : Node3D
             Position = new Vector3(0, y, 0.03f)
         };
         parent.AddChild(label);
+        return label;
     }
 }
