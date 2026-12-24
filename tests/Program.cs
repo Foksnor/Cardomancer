@@ -681,9 +681,32 @@ internal static class Program
         Eq(p.Slots[2].Enhancement, EnhancementType.Shock, "enhancement stays on slot after sending card to hand");
         Assert(!engine.SendSlotCardToHand(s, 2), "cannot send from an empty slot");
 
+        // Swapping two occupied slots swaps their cards and keeps enhancements on the slots.
+        var cardA = NewCard(s, "strike");
+        var cardB = NewCard(s, "strike");
+        p.Slots[0].Card = cardA;
+        p.Slots[0].Enhancement = EnhancementType.Fire;
+        p.Slots[0].Charges = 2;
+        p.Slots[1].Card = cardB;
+        p.Slots[1].Enhancement = null;
+        p.Slots[1].Charges = 0;
+        p.Slots[2].Card = null;
+        int handCountBeforeSwap = p.Hand.Count;
+        Assert(engine.SwapSlots(s, 0, 1), "swap cards in two occupied slots");
+        Eq(p.Slots[0].Card!.Uid, cardB.Uid, "second card moved to first slot");
+        Eq(p.Slots[1].Card!.Uid, cardA.Uid, "first card moved to second slot");
+        Eq(p.Slots[0].Enhancement, EnhancementType.Fire, "enhancement stays on slot after slot swap");
+        Eq(p.Slots[0].Charges, 2, "charges stay on slot after slot swap");
+        Eq(p.Slots[1].Enhancement, null, "other slot keeps its own enhancement");
+        Eq(p.Hand.Count, handCountBeforeSwap, "hand unchanged by slot swap");
+        Assert(!engine.SwapSlots(s, 0, 0), "cannot swap a slot with itself");
+        Assert(!engine.SwapSlots(s, 0, 2), "cannot swap with an empty slot");
+        Assert(!engine.SwapSlots(s, 0, 9), "cannot swap with an invalid slot");
+
         s.Phase = Phases.RoundComplete;
         Assert(!engine.SendSlotCardToHand(s, 0), "cannot send to hand outside player phase");
         Assert(!engine.PlaceCardFromHand(s, 0, 0), "cannot place outside player phase");
+        Assert(!engine.SwapSlots(s, 0, 1), "cannot swap slots outside player phase");
     }
 
     private static void EndTurnOrder()

@@ -1916,6 +1916,9 @@ public partial class GameRoot : Control
         bool otherEmptySlot = targetSlot != null && targetSlot.SlotIndex != sourceSlotIndex &&
                               targetSlot.SlotIndex >= 0 && targetSlot.SlotIndex < player.Slots.Count &&
                               player.Slots[targetSlot.SlotIndex].Card == null;
+        bool otherOccupiedSlot = targetSlot != null && targetSlot.SlotIndex != sourceSlotIndex &&
+                                 targetSlot.SlotIndex >= 0 && targetSlot.SlotIndex < player.Slots.Count &&
+                                 player.Slots[targetSlot.SlotIndex].Card != null;
         bool swapWithHand = targetSlot == null && overHand && player.Hand.Count > 0;
 
         LockInput(true, "slot_drop");
@@ -1938,6 +1941,36 @@ public partial class GameRoot : Control
                     targetSlot.PrepareInsertSlide();
                     SyncSlotView(targetSlot.SlotIndex);
                     await targetSlot.PlayInsertSlideAsync(Anim.SlotSlideIn);
+                }
+            }
+            else if (otherOccupiedSlot)
+            {
+                // Swap the two slotted cards: the dragged card takes the target slot,
+                // the target card flies to the source slot.
+                int targetIndex = targetSlot!.SlotIndex;
+                var targetCard = player.Slots[targetIndex].Card!;
+                if (!_engine.SwapSlots(state, sourceSlotIndex, targetIndex))
+                {
+                    if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                    sourceSlot.SetCardHiddenForDrag(false);
+                }
+                else
+                {
+                    Vector2 targetStart = targetSlot.CardRect().Position;
+                    targetSlot.SetCardHiddenForDrag(true);
+                    var targetGhost = MakeGhostCard(_data.Card(targetCard), targetStart, Vector2.One * (float)Anim.SlotCardScale, 60);
+                    Task toTarget = FlyGhostToAsync(ghost, SlotInsertCenter(targetSlot), (float)Anim.SlotCardScale, 0f, Anim.CardSwap);
+                    Task toSource = FlyGhostToAsync(targetGhost, SlotInsertCenter(sourceSlot), (float)Anim.SlotCardScale, 0f, Anim.CardSwap);
+                    await Task.WhenAll(toTarget, toSource);
+                    if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();
+                    if (GodotObject.IsInstanceValid(targetGhost)) targetGhost.QueueFree();
+                    targetSlot.SetCardHiddenForDrag(false);
+                    LayoutHandViews(state, skipUid: uid, animate: true);
+                    sourceSlot.PrepareInsertSlide();
+                    SyncSlotView(sourceSlotIndex);
+                    targetSlot.PrepareInsertSlide();
+                    SyncSlotView(targetIndex);
+                    await Task.WhenAll(sourceSlot.PlayInsertSlideAsync(Anim.SlotSlideIn), targetSlot.PlayInsertSlideAsync(Anim.SlotSlideIn));
                 }
             }
             else if (swapWithHand)
@@ -1985,7 +2018,7 @@ public partial class GameRoot : Control
             }
             else if (ownSlot || targetSlot != null)
             {
-                // Dropped on its own slot or an occupied other slot: slide back into the source slot.
+                // Dropped on its own slot: slide back into the source slot.
                 Vector2 targetCenter = SlotInsertCenter(sourceSlot);
                 await FlyGhostToAsync(ghost, targetCenter, (float)Anim.SlotCardScale, 0f, Anim.SlotReturn);
                 if (GodotObject.IsInstanceValid(ghost)) ghost.QueueFree();

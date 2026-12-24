@@ -209,6 +209,22 @@ public sealed class GameEngine
         return true;
     }
 
+    /// <summary>Swaps the cards in two occupied slots. Enhancements stay on their slots.</summary>
+    public bool SwapSlots(GameState s, int firstSlot, int secondSlot)
+    {
+        if (s.Phase != Phases.Player) return false;
+        var player = Player(s);
+        if (player == null || !player.Alive) return false;
+        if (firstSlot < 0 || firstSlot >= player.Slots.Count) return false;
+        if (secondSlot < 0 || secondSlot >= player.Slots.Count) return false;
+        if (firstSlot == secondSlot) return false;
+        var first = player.Slots[firstSlot];
+        var second = player.Slots[secondSlot];
+        if (first.Card == null || second.Card == null) return false;
+        (first.Card, second.Card) = (second.Card, first.Card);
+        return true;
+    }
+
     /// <summary>
     /// Sends a slotted card to the end of the hand, leaving the slot empty.
     /// The slot enhancement stays on the slot.
