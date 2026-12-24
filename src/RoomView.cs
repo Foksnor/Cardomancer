@@ -17,6 +17,11 @@ public partial class RoomView : Node3D
         public MeshInstance3D Ring = null!;
         public QuadMesh HpFillMesh = null!;
         public MeshInstance3D HpFill = null!;
+        public Node3D IntentRoot = null!;
+        public QuadMesh IntentPlateMesh = null!;
+        public MeshInstance3D IntentPlate = null!;
+        public MeshInstance3D IntentTile = null!;
+        public StandardMaterial3D IntentTileMaterial = null!;
         public Sprite3D IntentIcon = null!;
         public Label3D IntentLabel = null!;
         public float HpBarY;
@@ -36,7 +41,19 @@ public partial class RoomView : Node3D
     private static readonly Color CorpseIconColor = new(0.72f, 0.76f, 0.84f, 0.95f);
     private static readonly Color DangerCellColor = new(0.9f, 0.33f, 0.29f, 0.38f);
     private static readonly Color PullCellColor = new(0.88f, 0.7f, 0.25f, 0.36f);
-    private static readonly Color MoveIntentColor = new(0.6f, 0.65f, 0.72f, 1f);
+    private static readonly Color NeutralIntentColor = new("#eef4ff");
+    private static readonly Color DamageIntentColor = new("#ff7a6b");
+    private static readonly Color PullIntentColor = new("#ffd24a");
+    private static readonly Color BadgePlateColor = new(0.027f, 0.043f, 0.071f, 0.94f);
+    private static readonly Color BoardOutlineColor = new("#070a10");
+    private const int IntentFontSize = 40;
+    private const float IntentPixelSize = 0.011f;
+    private const float IntentIconTileSize = 0.62f;
+    private const float IntentBadgeHeight = 0.8f;
+    private const float IntentBadgePad = 0.12f;
+    private const float IntentBadgeGap = 0.1f;
+    private const int NameFontSize = 40;
+    private const float NamePixelSize = 0.0095f;
 
     private Node3D? _dynamic;
     private Node3D? _warnRoot;
@@ -236,17 +253,51 @@ public partial class RoomView : Node3D
         AddHealthBar(visual, out var fillMesh, out var fill, isPlayer ? new Color("#4cc38a") : new Color("#e5534b"), 1.25f, actor.Hp, actor.MaxHp);
         AddLabel(visual, loc.T(actor.NameKey), 1.62f, Colors.White);
 
+        // Intent badge: dark plate behind a colored icon tile and a large outlined label.
+        var intentRoot = new Node3D { Position = new Vector3(0, 2.2f, 0), Visible = false };
+        visual.AddChild(intentRoot);
+        var intentPlateMesh = new QuadMesh { Size = new Vector2(1f, IntentBadgeHeight) };
+        var intentPlate = new MeshInstance3D
+        {
+            Mesh = intentPlateMesh,
+            MaterialOverride = BadgeMaterial(BadgePlateColor, 1),
+            Position = new Vector3(0, 0, 0.02f)
+        };
+        intentRoot.AddChild(intentPlate);
+        var intentTileMaterial = BadgeMaterial(new Color("#1f4f78"), 2);
+        var intentTile = new MeshInstance3D
+        {
+            Mesh = new QuadMesh { Size = new Vector2(IntentIconTileSize, IntentIconTileSize) },
+            MaterialOverride = intentTileMaterial,
+            Position = new Vector3(0, 0, 0.03f)
+        };
+        intentRoot.AddChild(intentTile);
         var intentIcon = new Sprite3D
         {
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             Shaded = false,
-            PixelSize = 0.009f,
-            Position = new Vector3(0, 2.02f, 0),
+            NoDepthTest = true,
+            RenderPriority = 3,
+            PixelSize = 0.0105f,
+            Position = new Vector3(0, 0, 0.05f),
             Visible = false
         };
-        visual.AddChild(intentIcon);
-        var intentLabel = AddLabel(visual, "", 2.3f, MoveIntentColor, 22);
-        intentLabel.Visible = false;
+        intentRoot.AddChild(intentIcon);
+        var intentLabel = new Label3D
+        {
+            Text = "",
+            FontSize = IntentFontSize,
+            PixelSize = IntentPixelSize,
+            Modulate = NeutralIntentColor,
+            OutlineSize = 16,
+            OutlineModulate = BoardOutlineColor,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            RenderPriority = 4,
+            Position = new Vector3(0, 0, 0.07f),
+            Visible = false
+        };
+        intentRoot.AddChild(intentLabel);
 
         return new ActorNode
         {
@@ -256,6 +307,11 @@ public partial class RoomView : Node3D
             Ring = ring,
             HpFillMesh = fillMesh,
             HpFill = fill,
+            IntentRoot = intentRoot,
+            IntentPlateMesh = intentPlateMesh,
+            IntentPlate = intentPlate,
+            IntentTile = intentTile,
+            IntentTileMaterial = intentTileMaterial,
             IntentIcon = intentIcon,
             IntentLabel = intentLabel,
             HpBarY = 1.25f
@@ -268,22 +324,48 @@ public partial class RoomView : Node3D
         if (actor.Kind == ActorKinds.Enemy && intents != null) intents.TryGetValue(actor.Id, out intent);
         if (intent == null)
         {
+            node.IntentRoot.Visible = false;
             node.IntentIcon.Visible = false;
             node.IntentLabel.Visible = false;
             return;
         }
-        Color color = intent.Kind switch
+        (Color iconColor, Color tileColor) = intent.Kind switch
         {
-            IntentKind.Damage => new Color("#ff8a7a"),
-            IntentKind.Pull => new Color("#e0b341"),
-            _ => MoveIntentColor
+            IntentKind.Damage => (DamageIntentColor, new Color("#7d1d1d")),
+            IntentKind.Pull => (PullIntentColor, new Color("#6b5112")),
+            _ => (NeutralIntentColor, new Color("#1f4f78"))
         };
+        float textWidth = ThemeDB.FallbackFont.GetStringSize(intent.Label, HorizontalAlignment.Left, -1, IntentFontSize).X * IntentPixelSize;
+        float badgeWidth = IntentBadgePad * 2f + IntentIconTileSize + IntentBadgeGap + textWidth;
+        float iconX = -badgeWidth * 0.5f + IntentBadgePad + IntentIconTileSize * 0.5f;
+        float textX = iconX + IntentIconTileSize * 0.5f + IntentBadgeGap + textWidth * 0.5f;
+
+        node.IntentPlateMesh.Size = new Vector2(badgeWidth, IntentBadgeHeight);
+        node.IntentPlate.Position = new Vector3(0, 0, 0.02f);
+        node.IntentTileMaterial.AlbedoColor = tileColor;
+        node.IntentTile.Position = new Vector3(iconX, 0, 0.03f);
         node.IntentIcon.Texture = IconLibrary.Get(intent.Icon);
-        node.IntentIcon.Modulate = color;
+        node.IntentIcon.Modulate = iconColor;
+        node.IntentIcon.Position = new Vector3(iconX, 0, 0.05f);
         node.IntentIcon.Visible = true;
         node.IntentLabel.Text = intent.Label;
-        node.IntentLabel.Modulate = color;
+        node.IntentLabel.Modulate = iconColor;
+        node.IntentLabel.Position = new Vector3(textX, 0, 0.07f);
         node.IntentLabel.Visible = true;
+        node.IntentRoot.Visible = true;
+    }
+
+    private static StandardMaterial3D BadgeMaterial(Color color, int priority)
+    {
+        return new StandardMaterial3D
+        {
+            AlbedoColor = color,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            RenderPriority = priority
+        };
     }
 
     private void ShowWarningCells(IReadOnlyDictionary<string, EnemyIntent>? intents)
@@ -337,7 +419,7 @@ public partial class RoomView : Node3D
         root.AddChild(icon);
 
         AddHealthBar(root, out var fillMesh, out var fill, new Color("#9aa7b8"), 0.85f, corpse.Hp, corpse.MaxHp);
-        AddLabel(root, loc.T(corpse.NameKey), 1.12f, new Color("#b9c3d1"), 22);
+        AddLabel(root, loc.T(corpse.NameKey), 1.12f, new Color("#d9e1ec"));
 
         if (animate)
         {
@@ -484,16 +566,16 @@ public partial class RoomView : Node3D
         }
     }
 
-    private static Label3D AddLabel(Node3D parent, string text, float y, Color color, int fontSize = 28)
+    private static Label3D AddLabel(Node3D parent, string text, float y, Color color)
     {
         var label = new Label3D
         {
             Text = text,
-            FontSize = fontSize,
-            PixelSize = 0.0048f,
+            FontSize = NameFontSize,
+            PixelSize = NamePixelSize,
             Modulate = color,
-            OutlineSize = 8,
-            OutlineModulate = new Color("#070a10"),
+            OutlineSize = 14,
+            OutlineModulate = BoardOutlineColor,
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
             Position = new Vector3(0, y, 0.03f)
