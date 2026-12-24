@@ -17,14 +17,18 @@ public partial class RoomView : Node3D
         public MeshInstance3D Ring = null!;
         public QuadMesh HpFillMesh = null!;
         public MeshInstance3D HpFill = null!;
+        public Label3D NameLabel = null!;
         public Node3D IntentRoot = null!;
         public QuadMesh IntentPlateMesh = null!;
         public MeshInstance3D IntentPlate = null!;
+        public QuadMesh IntentTileMesh = null!;
         public MeshInstance3D IntentTile = null!;
         public StandardMaterial3D IntentTileMaterial = null!;
         public Sprite3D IntentIcon = null!;
         public Label3D IntentLabel = null!;
         public float HpBarY;
+        public float NameY;
+        public float IntentWidthPx;
         public bool IsMoving;
     }
 
@@ -34,7 +38,9 @@ public partial class RoomView : Node3D
         public Sprite3D Icon = null!;
         public QuadMesh HpFillMesh = null!;
         public MeshInstance3D HpFill = null!;
+        public Label3D NameLabel = null!;
         public float HpBarY;
+        public float NameY;
     }
 
     private static readonly Color ActorIconColor = Colors.White;
@@ -46,14 +52,18 @@ public partial class RoomView : Node3D
     private static readonly Color PullIntentColor = new("#ffd24a");
     private static readonly Color BadgePlateColor = new(0.027f, 0.043f, 0.071f, 0.94f);
     private static readonly Color BoardOutlineColor = new("#070a10");
-    private const int IntentFontSize = 40;
-    private const float IntentPixelSize = 0.011f;
-    private const float IntentIconTileSize = 0.62f;
-    private const float IntentBadgeHeight = 0.8f;
-    private const float IntentBadgePad = 0.12f;
-    private const float IntentBadgeGap = 0.1f;
-    private const int NameFontSize = 40;
-    private const float NamePixelSize = 0.0095f;
+    // Board text matches the HUD label in GameRoot (font size 16, outline size 6).
+    private const int BoardFontSize = 16;
+    private const int BoardOutlineSize = 6;
+    private const float NameBaseY = 1.6f;
+    private const float CorpseNameY = 1.12f;
+    private const float NameHalfHeightPx = 15f;
+    private const float IntentBadgeHeightPx = 28f;
+    private const float IntentIconTilePx = 20f;
+    private const float IntentBadgePadPx = 4f;
+    private const float IntentBadgeGapPx = 4f;
+    private const float BadgeNameGapPx = 6f;
+    private const float BadgeMarginPx = 3f;
 
     private Node3D? _dynamic;
     private Node3D? _warnRoot;
@@ -169,6 +179,7 @@ public partial class RoomView : Node3D
 
         // Actors.
         var aliveIds = new HashSet<string>();
+        var aliveNodes = new List<ActorNode>();
         foreach (var actor in state.Actors)
         {
             if (!actor.Alive) continue;
@@ -182,7 +193,9 @@ public partial class RoomView : Node3D
             if (!node.IsMoving)
                 node.Root.Position = CellPosition(actor.X, actor.Y);
             UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, actor.Hp, actor.MaxHp);
+            node.NameLabel.PixelSize = WorldPerPixelAt(node.Root.GlobalPosition + new Vector3(0, node.NameY, 0));
             UpdateIntent(node, actor, intents);
+            aliveNodes.Add(node);
         }
         ShowWarningCells(intents);
         foreach (var id in _actors.Keys.ToList())
@@ -195,6 +208,7 @@ public partial class RoomView : Node3D
             else
                 node.Root.QueueFree();
         }
+        PlaceIntentBadges(aliveNodes);
 
         // Corpses: dim white tokens, 1 HP.
         var corpseIds = new HashSet<int>();
@@ -209,6 +223,7 @@ public partial class RoomView : Node3D
                 _corpses[corpse.Id] = node;
             }
             node.Root.Position = CellPosition(corpse.X, corpse.Y);
+            node.NameLabel.PixelSize = WorldPerPixelAt(node.Root.GlobalPosition + new Vector3(0, node.NameY, 0));
             UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, corpse.Hp, corpse.MaxHp);
         }
         foreach (var id in _corpses.Keys.ToList())
@@ -251,12 +266,12 @@ public partial class RoomView : Node3D
         visual.AddChild(icon);
 
         AddHealthBar(visual, out var fillMesh, out var fill, isPlayer ? new Color("#4cc38a") : new Color("#e5534b"), 1.25f, actor.Hp, actor.MaxHp);
-        AddLabel(visual, loc.T(actor.NameKey), 1.62f, Colors.White);
+        var nameLabel = AddLabel(visual, loc.T(actor.NameKey), NameBaseY, Colors.White);
 
-        // Intent badge: dark plate behind a colored icon tile and a large outlined label.
-        var intentRoot = new Node3D { Position = new Vector3(0, 2.2f, 0), Visible = false };
+        // Intent badge: dark plate behind a colored icon tile and an outlined label at HUD text size.
+        var intentRoot = new Node3D { Position = new Vector3(0, NameBaseY + 0.5f, 0), Visible = false };
         visual.AddChild(intentRoot);
-        var intentPlateMesh = new QuadMesh { Size = new Vector2(1f, IntentBadgeHeight) };
+        var intentPlateMesh = new QuadMesh { Size = new Vector2(1f, 1f) };
         var intentPlate = new MeshInstance3D
         {
             Mesh = intentPlateMesh,
@@ -265,9 +280,10 @@ public partial class RoomView : Node3D
         };
         intentRoot.AddChild(intentPlate);
         var intentTileMaterial = BadgeMaterial(new Color("#1f4f78"), 2);
+        var intentTileMesh = new QuadMesh { Size = new Vector2(1f, 1f) };
         var intentTile = new MeshInstance3D
         {
-            Mesh = new QuadMesh { Size = new Vector2(IntentIconTileSize, IntentIconTileSize) },
+            Mesh = intentTileMesh,
             MaterialOverride = intentTileMaterial,
             Position = new Vector3(0, 0, 0.03f)
         };
@@ -278,7 +294,7 @@ public partial class RoomView : Node3D
             Shaded = false,
             NoDepthTest = true,
             RenderPriority = 3,
-            PixelSize = 0.0105f,
+            PixelSize = 0.01f,
             Position = new Vector3(0, 0, 0.05f),
             Visible = false
         };
@@ -286,10 +302,10 @@ public partial class RoomView : Node3D
         var intentLabel = new Label3D
         {
             Text = "",
-            FontSize = IntentFontSize,
-            PixelSize = IntentPixelSize,
+            FontSize = BoardFontSize,
+            PixelSize = 0.01f,
             Modulate = NeutralIntentColor,
-            OutlineSize = 16,
+            OutlineSize = BoardOutlineSize,
             OutlineModulate = BoardOutlineColor,
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
@@ -307,18 +323,33 @@ public partial class RoomView : Node3D
             Ring = ring,
             HpFillMesh = fillMesh,
             HpFill = fill,
+            NameLabel = nameLabel,
             IntentRoot = intentRoot,
             IntentPlateMesh = intentPlateMesh,
             IntentPlate = intentPlate,
+            IntentTileMesh = intentTileMesh,
             IntentTile = intentTile,
             IntentTileMaterial = intentTileMaterial,
             IntentIcon = intentIcon,
             IntentLabel = intentLabel,
-            HpBarY = 1.25f
+            HpBarY = 1.25f,
+            NameY = NameBaseY
         };
     }
 
-    private static void UpdateIntent(ActorNode node, ActorState actor, IReadOnlyDictionary<string, EnemyIntent>? intents)
+    private float PixelsPerUnitAt(Vector3 worldPos)
+    {
+        if (_camera == null || !IsInsideTree()) return 58f;
+        float height = GetViewport().GetVisibleRect().Size.Y;
+        Vector3 local = _camera.GlobalTransform.Basis.Inverse() * (worldPos - _camera.GlobalPosition);
+        float depth = -local.Z;
+        if (height <= 0f || depth <= 0.01f) return 58f;
+        return height / (2f * Mathf.Tan(Mathf.DegToRad(_camera.Fov) * 0.5f) * depth);
+    }
+
+    private float WorldPerPixelAt(Vector3 worldPos) => 1f / PixelsPerUnitAt(worldPos);
+
+    private void UpdateIntent(ActorNode node, ActorState actor, IReadOnlyDictionary<string, EnemyIntent>? intents)
     {
         EnemyIntent? intent = null;
         if (actor.Kind == ActorKinds.Enemy && intents != null) intents.TryGetValue(actor.Id, out intent);
@@ -335,24 +366,79 @@ public partial class RoomView : Node3D
             IntentKind.Pull => (PullIntentColor, new Color("#6b5112")),
             _ => (NeutralIntentColor, new Color("#1f4f78"))
         };
-        float textWidth = ThemeDB.FallbackFont.GetStringSize(intent.Label, HorizontalAlignment.Left, -1, IntentFontSize).X * IntentPixelSize;
-        float badgeWidth = IntentBadgePad * 2f + IntentIconTileSize + IntentBadgeGap + textWidth;
-        float iconX = -badgeWidth * 0.5f + IntentBadgePad + IntentIconTileSize * 0.5f;
-        float textX = iconX + IntentIconTileSize * 0.5f + IntentBadgeGap + textWidth * 0.5f;
 
-        node.IntentPlateMesh.Size = new Vector2(badgeWidth, IntentBadgeHeight);
+        // Place the badge in screen pixels above the name. Depth is measured at the badge height.
+        Vector3 rootPos = node.Root.GlobalPosition;
+        float wp = WorldPerPixelAt(new Vector3(rootPos.X, node.NameY + 0.5f, rootPos.Z));
+        float badgeY = node.NameY + (NameHalfHeightPx + BadgeNameGapPx + IntentBadgeHeightPx * 0.5f) * wp;
+        wp = WorldPerPixelAt(new Vector3(rootPos.X, badgeY, rootPos.Z));
+
+        float textWidthPx = ThemeDB.FallbackFont.GetStringSize(intent.Label, HorizontalAlignment.Left, -1, BoardFontSize).X;
+        float badgeWidthPx = IntentBadgePadPx * 2f + IntentIconTilePx + IntentBadgeGapPx + textWidthPx;
+        float iconXPx = -badgeWidthPx * 0.5f + IntentBadgePadPx + IntentIconTilePx * 0.5f;
+        float textXPx = iconXPx + IntentIconTilePx * 0.5f + IntentBadgeGapPx + textWidthPx * 0.5f;
+
+        node.IntentWidthPx = badgeWidthPx;
+        node.IntentRoot.Position = new Vector3(0, badgeY, 0);
+        node.IntentPlateMesh.Size = new Vector2(badgeWidthPx * wp, IntentBadgeHeightPx * wp);
         node.IntentPlate.Position = new Vector3(0, 0, 0.02f);
+        node.IntentTileMesh.Size = new Vector2(IntentIconTilePx * wp, IntentIconTilePx * wp);
         node.IntentTileMaterial.AlbedoColor = tileColor;
-        node.IntentTile.Position = new Vector3(iconX, 0, 0.03f);
-        node.IntentIcon.Texture = IconLibrary.Get(intent.Icon);
+        node.IntentTile.Position = new Vector3(iconXPx * wp, 0, 0.03f);
+        var iconTexture = IconLibrary.Get(intent.Icon);
+        node.IntentIcon.Texture = iconTexture;
         node.IntentIcon.Modulate = iconColor;
-        node.IntentIcon.Position = new Vector3(iconX, 0, 0.05f);
+        node.IntentIcon.PixelSize = IntentIconTilePx * 0.72f * wp / Mathf.Max(1, iconTexture.GetWidth());
+        node.IntentIcon.Position = new Vector3(iconXPx * wp, 0, 0.05f);
         node.IntentIcon.Visible = true;
         node.IntentLabel.Text = intent.Label;
+        node.IntentLabel.PixelSize = wp;
         node.IntentLabel.Modulate = iconColor;
-        node.IntentLabel.Position = new Vector3(textX, 0, 0.07f);
+        node.IntentLabel.Position = new Vector3(textXPx * wp, 0, 0.07f);
         node.IntentLabel.Visible = true;
         node.IntentRoot.Visible = true;
+    }
+
+    /// <summary>Lifts intent badges so their plates clear all actor names and other plates.</summary>
+    private void PlaceIntentBadges(List<ActorNode> nodes)
+    {
+        if (_camera == null) return;
+        float upY = Mathf.Max(0.1f, _camera.GlobalTransform.Basis.Y.Y);
+        var occupied = new List<Rect2>();
+        foreach (var node in nodes)
+        {
+            float nameWidthPx = ThemeDB.FallbackFont.GetStringSize(node.NameLabel.Text, HorizontalAlignment.Left, -1, BoardFontSize).X;
+            var nameCenter = _camera.UnprojectPosition(node.Root.GlobalPosition + new Vector3(0, node.NameY, 0));
+            var nameSize = new Vector2(nameWidthPx + BoardOutlineSize, BoardFontSize + BoardOutlineSize * 2f);
+            occupied.Add(new Rect2(nameCenter - nameSize * 0.5f, nameSize));
+        }
+        foreach (var node in nodes)
+        {
+            if (!node.IntentRoot.Visible) continue;
+            float baseY = node.IntentRoot.Position.Y;
+            var baseAnchor = new Vector3(node.Root.GlobalPosition.X, baseY, node.Root.GlobalPosition.Z);
+            float pixelsPerUnit = PixelsPerUnitAt(baseAnchor);
+            var badgeSize = new Vector2(node.IntentWidthPx + BadgeMarginPx * 2f, IntentBadgeHeightPx + BadgeMarginPx * 2f);
+            float liftPx = 0f;
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                float liftWorld = liftPx / (upY * pixelsPerUnit);
+                var center = _camera.UnprojectPosition(baseAnchor + Vector3.Up * liftWorld);
+                var rect = new Rect2(center - badgeSize * 0.5f, badgeSize);
+                bool clash = false;
+                foreach (var other in occupied)
+                {
+                    if (other.Intersects(rect)) { clash = true; break; }
+                }
+                if (!clash)
+                {
+                    node.IntentRoot.Position = new Vector3(0, baseY + liftWorld, 0);
+                    occupied.Add(rect);
+                    break;
+                }
+                liftPx += IntentBadgeHeightPx + BadgeMarginPx * 2f;
+            }
+        }
     }
 
     private static StandardMaterial3D BadgeMaterial(Color color, int priority)
@@ -419,7 +505,7 @@ public partial class RoomView : Node3D
         root.AddChild(icon);
 
         AddHealthBar(root, out var fillMesh, out var fill, new Color("#9aa7b8"), 0.85f, corpse.Hp, corpse.MaxHp);
-        AddLabel(root, loc.T(corpse.NameKey), 1.12f, new Color("#d9e1ec"));
+        var nameLabel = AddLabel(root, loc.T(corpse.NameKey), CorpseNameY, new Color("#d9e1ec"));
 
         if (animate)
         {
@@ -434,7 +520,9 @@ public partial class RoomView : Node3D
             Icon = icon,
             HpFillMesh = fillMesh,
             HpFill = fill,
-            HpBarY = 0.85f
+            NameLabel = nameLabel,
+            HpBarY = 0.85f,
+            NameY = CorpseNameY
         };
     }
 
@@ -571,10 +659,10 @@ public partial class RoomView : Node3D
         var label = new Label3D
         {
             Text = text,
-            FontSize = NameFontSize,
-            PixelSize = NamePixelSize,
+            FontSize = BoardFontSize,
+            PixelSize = 0.01f,
             Modulate = color,
-            OutlineSize = 14,
+            OutlineSize = BoardOutlineSize,
             OutlineModulate = BoardOutlineColor,
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
