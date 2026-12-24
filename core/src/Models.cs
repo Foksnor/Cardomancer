@@ -31,7 +31,29 @@ public enum StepType
     Draw,
     Discard,
     EnhanceSlot,
-    CorpseXp
+    CorpseXp,
+    Align,
+    HoldLane,
+    Flank,
+    Aim,
+    LineAttack,
+    Rush,
+    Pull
+}
+
+public enum IntentKind
+{
+    Move,
+    Damage,
+    Pull
+}
+
+public sealed class EnemyIntent
+{
+    public string Icon { get; init; } = "enemy";
+    public string Label { get; init; } = "";
+    public IntentKind Kind { get; init; } = IntentKind.Move;
+    public List<(int X, int Y)> Cells { get; init; } = new();
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<EnhancementType>))]
@@ -93,8 +115,12 @@ public sealed class ActorState
 {
     public string Id { get; set; } = "";
     public string Kind { get; set; } = ActorKinds.Enemy;
+    public string Template { get; set; } = "";
     public string NameKey { get; set; } = "";
     public string Art { get; set; } = "enemy";
+    public int PatternIndex { get; set; }
+    public int LineDx { get; set; }
+    public int LineDy { get; set; }
     public int X { get; set; }
     public int Y { get; set; }
     public int Hp { get; set; }

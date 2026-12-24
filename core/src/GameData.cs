@@ -35,6 +35,7 @@ public sealed class EnemyTemplate
     public string Art { get; set; } = "enemy";
     public int Hp { get; set; } = 8;
     public List<string> Deck { get; set; } = new();
+    public List<string> Pattern { get; set; } = new();
 }
 
 public sealed class BalanceData
@@ -105,8 +106,10 @@ public sealed class GameData
             if (!map.ContainsKey(id)) throw new InvalidDataException($"Reward pool card '{id}' does not exist.");
         foreach (var (name, template) in cardsFile.EnemyTemplates)
         {
-            foreach (var id in template.Deck)
-                if (!map.ContainsKey(id)) throw new InvalidDataException($"Enemy '{name}' deck card '{id}' does not exist.");
+            foreach (var id in template.Deck.Concat(template.Pattern))
+                if (!map.ContainsKey(id)) throw new InvalidDataException($"Enemy '{name}' card '{id}' does not exist.");
+            if (template.Deck.Count == 0 && template.Pattern.Count == 0)
+                throw new InvalidDataException($"Enemy '{name}' has no deck or pattern.");
         }
         foreach (var enemy in balance.Enemies)
         {

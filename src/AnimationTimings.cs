@@ -16,6 +16,9 @@ public static class Anim
     public const double AttackHitFlash = 0.28;
     public const double PhaseBeat = 0.20;     // Pause before the enemy phase.
     public const double EventBeat = 0.12;     // Short pause for bookkeeping events.
+    public const double ProjectilePerTile = 0.07;   // Arrow flight time per cell travelled.
+    public const double ProjectileMinFlight = 0.12; // Shortest arrow flight time.
+    public const double ProjectileFade = 0.14;      // Arrow fade after it stops.
 
     // Slots.
     public const double SlotLift = 0.20;      // Card lifts out of the slot.
