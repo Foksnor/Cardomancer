@@ -387,12 +387,11 @@ public sealed class GameEngine
             (def.TargetRule == TargetRule.NearestEnemy || def.TargetRule == TargetRule.Cleave))
         {
             var shockTargets = ResolveTargets(s, actor, def, slotIndex);
-            var primary = shockTargets.FirstOrDefault(t => t.Actor != null);
-            if (primary.Actor != null)
+            if (shockTargets.Count > 0 && (shockTargets[0].Actor != null || shockTargets[0].Corpse != null))
             {
                 slot.Charges--;
-                Emit(s, events, new GameEvent("event.shock", Name(actor), TargetName(primary), Data.Balance.Enhancements.ShockDamage.ToString(), (slotIndex + 1).ToString()));
-                DealDamage(s, actor, primary, Data.Balance.Enhancements.ShockDamage, events);
+                Emit(s, events, new GameEvent("event.shock", Name(actor), TargetName(shockTargets[0]), Data.Balance.Enhancements.ShockDamage.ToString(), (slotIndex + 1).ToString()));
+                DealDamage(s, actor, shockTargets[0], Data.Balance.Enhancements.ShockDamage, events);
             }
         }
 
@@ -575,9 +574,10 @@ public sealed class GameEngine
                 case StepType.LineAttack:
                 {
                     var dir = DirectionFor(enemy, target, StepType.LineAttack);
-                    var (victim, _) = FirstActorOnLine(s, enemy, dir.dx, dir.dy, def.Range);
-                    if (victim == null) Emit(s, events, new GameEvent("event.miss", Name(enemy)));
-                    else DealDamage(s, enemy, new Target(victim, null), step.Amount, events);
+                    var (hit, steps) = FirstTargetOnLine(s, enemy, dir.dx, dir.dy, def.Range);
+                    Emit(s, events, new GameEvent("event.shot", Name(enemy), dir.dx.ToString(), dir.dy.ToString(), steps.ToString()));
+                    if (hit == null) Emit(s, events, new GameEvent("event.miss", Name(enemy)));
+                    else DealDamage(s, enemy, hit.Value, step.Amount, events);
                     break;
                 }
                 case StepType.Rush:
@@ -623,7 +623,7 @@ public sealed class GameEngine
         return PredictedDirection(enemy, target, payload);
     }
 
-    /// <summary>Moves in a straight line toward the target until blocked, then hits the first actor in the lane.</summary>
+    /// <summary>Moves in a straight line toward the target until blocked, then hits the first target in the lane (actor or corpse).</summary>
     private void RushLane(GameState s, ActorState enemy, int dx, int dy, int range, int damage, List<GameEvent> events)
     {
         if (dx == 0 && dy == 0) return;
@@ -633,11 +633,10 @@ public sealed class GameEngine
             int nx = enemy.X + dx;
             int ny = enemy.Y + dy;
             if (!InBounds(s, nx, ny)) break;
-            if (CorpseAt(s, nx, ny) != null) break;
-            var victim = ActorAt(s, nx, ny);
-            if (victim != null && !ReferenceEquals(victim, enemy))
+            var target = TargetAt(s, nx, ny, enemy);
+            if (target != null)
             {
-                DealDamage(s, enemy, new Target(victim, null), damage, events);
+                DealDamage(s, enemy, target.Value, damage, events);
                 hit = true;
                 break;
             }
@@ -646,15 +645,21 @@ public sealed class GameEngine
         if (!hit) Emit(s, events, new GameEvent("event.miss", Name(enemy)));
     }
 
-    /// <summary>Pulls the first actor in the line up to the given number of cells toward the enemy, without damage.</summary>
+    /// <summary>Pulls the first actor in the line up to the given number of cells toward the enemy, without damage. A corpse on the line takes the hook hit instead.</summary>
     private void PullTarget(GameState s, ActorState enemy, int dx, int dy, int range, int cells, List<GameEvent> events)
     {
-        var (victim, _) = FirstActorOnLine(s, enemy, dx, dy, range);
-        if (victim == null)
+        var (hit, _) = FirstTargetOnLine(s, enemy, dx, dy, range);
+        if (hit == null)
         {
             Emit(s, events, new GameEvent("event.miss", Name(enemy)));
             return;
         }
+        if (hit.Value.Corpse != null)
+        {
+            DealDamage(s, enemy, hit.Value, cells, events);
+            return;
+        }
+        var victim = hit.Value.Actor!;
         int moved = 0;
         for (int i = 0; i < cells; i++)
         {
@@ -688,19 +693,31 @@ public sealed class GameEngine
         return cells;
     }
 
-    private (ActorState? Actor, int Steps) FirstActorOnLine(GameState s, ActorState source, int dx, int dy, int range)
+    /// <summary>The first actor or corpse on a line. Steps is the distance to it, or the farthest cell reached when nothing is hit.</summary>
+    private (Target? Target, int Steps) FirstTargetOnLine(GameState s, ActorState source, int dx, int dy, int range)
     {
         if (dx == 0 && dy == 0) return (null, 0);
+        int steps = 0;
         for (int i = 1; i <= range; i++)
         {
             int x = source.X + dx * i;
             int y = source.Y + dy * i;
             if (!InBounds(s, x, y)) break;
-            if (CorpseAt(s, x, y) != null) break;
-            var actor = ActorAt(s, x, y);
-            if (actor != null && !ReferenceEquals(actor, source)) return (actor, i);
+            steps = i;
+            var target = TargetAt(s, x, y, source);
+            if (target != null) return (target, i);
         }
-        return (null, 0);
+        return (null, steps);
+    }
+
+    /// <summary>What an attack on a cell hits: a corpse first, else any other living actor.</summary>
+    private Target? TargetAt(GameState s, int x, int y, ActorState source)
+    {
+        var corpse = CorpseAt(s, x, y);
+        if (corpse != null) return new Target(null, corpse);
+        var actor = ActorAt(s, x, y);
+        if (actor != null && !ReferenceEquals(actor, source)) return new Target(actor, null);
+        return null;
     }
 
     private bool TryStep(GameState s, ActorState mover, int nx, int ny, List<GameEvent> events)
@@ -877,21 +894,30 @@ public sealed class GameEngine
                 break;
             case TargetRule.NearestEnemy:
             {
-                var enemy = NearestOpposingActor(s, actor, def.Range);
-                if (enemy != null) list.Add(new Target(enemy, null));
+                var target = NearestOpposingTarget(s, actor, def.Range);
+                if (target != null) list.Add(target.Value);
                 break;
             }
             case TargetRule.Cleave:
             {
-                var primary = NearestOpposingActor(s, actor, def.Range);
+                var primary = NearestOpposingTarget(s, actor, def.Range);
                 if (primary != null)
                 {
-                    list.Add(new Target(primary, null));
+                    var target = primary.Value;
+                    list.Add(target);
+                    int px = target.Actor != null ? target.Actor.X : target.Corpse!.X;
+                    int py = target.Actor != null ? target.Actor.Y : target.Corpse!.Y;
                     foreach (var other in OpposingActors(s, actor)
-                                 .Where(o => !ReferenceEquals(o, primary) && Distance(o.X, o.Y, primary.X, primary.Y) == 1)
+                                 .Where(o => !ReferenceEquals(o, target.Actor) && Distance(o.X, o.Y, px, py) == 1)
                                  .OrderBy(o => o.Id, StringComparer.Ordinal))
                     {
                         list.Add(new Target(other, null));
+                    }
+                    foreach (var corpse in s.Corpses
+                                 .Where(c => c.Hp > 0 && !ReferenceEquals(c, target.Corpse) && Distance(c.X, c.Y, px, py) == 1)
+                                 .OrderBy(c => c.Id))
+                    {
+                        list.Add(new Target(null, corpse));
                     }
                 }
                 break;
@@ -927,6 +953,24 @@ public sealed class GameEngine
             .ThenBy(x => x.Actor.Id, StringComparer.Ordinal)
             .Select(x => x.Actor)
             .FirstOrDefault();
+    }
+
+    /// <summary>Nearest attackable thing in range: a living opposing actor or a corpse. Actors win ties.</summary>
+    private Target? NearestOpposingTarget(GameState s, ActorState actor, int maxRange)
+    {
+        Target? best = null;
+        int bestDist = int.MaxValue;
+        foreach (var other in OpposingActors(s, actor).OrderBy(a => a.Id, StringComparer.Ordinal))
+        {
+            int d = Distance(actor.X, actor.Y, other.X, other.Y);
+            if (d <= maxRange && d < bestDist) { best = new Target(other, null); bestDist = d; }
+        }
+        foreach (var corpse in s.Corpses.Where(c => c.Hp > 0).OrderBy(c => c.Id))
+        {
+            int d = Distance(actor.X, actor.Y, corpse.X, corpse.Y);
+            if (d <= maxRange && d < bestDist) { best = new Target(null, corpse); bestDist = d; }
+        }
+        return best;
     }
 
     private void DealDamage(GameState s, ActorState source, Target target, int amount, List<GameEvent> events)

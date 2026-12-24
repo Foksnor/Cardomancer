@@ -561,6 +561,39 @@ public partial class RoomView : Node3D
         if (GodotObject.IsInstanceValid(visual)) visual.Position = rest;
     }
 
+    /// <summary>Placeholder shot: a small flat quad leaves the actor, travels along a grid direction, then fades at the end cell.</summary>
+    public async Task ProjectileAsync(string actorId, int dx, int dy, int steps, Color color, double duration, double fade)
+    {
+        if (!_actors.TryGetValue(actorId, out var node)) return;
+        steps = Math.Max(1, steps);
+        Vector3 start = node.Root.Position + new Vector3(0, 0.75f, 0);
+        Vector3 end = start + new Vector3(dx * steps, 0, dy * steps);
+        var material = new StandardMaterial3D
+        {
+            AlbedoColor = color,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
+            NoDepthTest = true,
+            RenderPriority = 5
+        };
+        var shot = new MeshInstance3D
+        {
+            Mesh = new QuadMesh { Size = new Vector2(0.46f, 0.11f) },
+            MaterialOverride = material,
+            Position = start
+        };
+        AddChild(shot);
+        var tween = shot.CreateTween();
+        tween.TweenProperty(shot, "position", end, duration).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(material, "albedo_color", new Color(color.R, color.G, color.B, 0f), fade);
+        tween.TweenCallback(Callable.From(() =>
+        {
+            if (GodotObject.IsInstanceValid(shot)) shot.QueueFree();
+        }));
+        await ToSignal(tween, Tween.SignalName.Finished);
+    }
+
     public async Task FlashActorAsync(string actorId, Color color, double duration)
     {
         if (!_actors.TryGetValue(actorId, out var node)) return;

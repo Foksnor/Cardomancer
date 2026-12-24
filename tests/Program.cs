@@ -42,6 +42,7 @@ internal static class Program
         Run("enemy uses same slot and enhancement rules", EnemySameRules);
         Run("enemy death, corpse and pending action cleanup", EnemyDeath);
         Run("corpse blocks movement and can be destroyed", CorpseRules);
+        Run("player and enemy attacks destroy corpses", CorpseDestruction);
         Run("win and card reward", WinAndReward);
         Run("lose at zero health", LoseCondition);
         Run("save and resume round determinism", SaveAndResume);
@@ -1204,7 +1205,7 @@ internal static class Program
         engine.EndTurn(s);
         Eq(p.Xp, xpBefore, "no XP without a nearby corpse");
 
-        // Corpse can be destroyed by damage; Corpse Shatter also draws next turn.
+        // Corpse Shatter card can also destroy a corpse by damage and draws next turn.
         engine.StartNextTurn(s);
         p.Slots[0].Card = null;
         s.Corpses.Add(new CorpseState { Id = s.NextCorpseId++, X = 2, Y = 2, Hp = 1, MaxHp = 1 });
@@ -1214,6 +1215,89 @@ internal static class Program
         Eq(s.Corpses.Count, 0, "corpse destroyed by damage");
         Assert(events2.Any(ev => ev.Key == "event.corpse_destroyed"), "corpse destroyed event");
         Eq(p.PendingDraw, 1, "next step runs after corpse destroyed");
+    }
+
+    private static void CorpseDestruction()
+    {
+        var engine = Engine;
+
+        // Player strike hits an adjacent corpse and destroys it.
+        var s = SinglePlayerState(engine, 620);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 1;
+        p.Y = 1;
+        e.X = 5;
+        e.Y = 5;
+        e.Hp = 50;
+        e.MaxHp = 50;
+        s.Corpses.Add(new CorpseState { Id = s.NextCorpseId++, X = 1, Y = 2, Hp = 1, MaxHp = 1 });
+        PutInSlot(s, p, 0, "strike");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Eq(s.Corpses.Count, 0, "player strike destroys the adjacent corpse");
+        Assert(events.Any(ev => ev.Key == "event.damage" && ev.Args[2] == "Corpse"), "player strike damages the corpse");
+        Assert(events.Any(ev => ev.Key == "event.corpse_destroyed"), "corpse destroyed event from player attack");
+
+        // Enemy arrow destroys a corpse on its line and stops there.
+        var s2 = PatternState(engine, 621, "archer", 5, 2, 0, 2);
+        var p2 = PlayerOf(s2);
+        var e2 = EnemyOf(s2);
+        s2.Corpses.Add(new CorpseState { Id = s2.NextCorpseId++, X = 3, Y = 2, Hp = 1, MaxHp = 1 });
+        e2.PatternIndex = 2;
+        e2.LineDx = -1;
+        var events2 = new List<GameEvent>();
+        engine.EndTurn(s2, events2);
+        Eq(s2.Corpses.Count, 0, "enemy arrow destroys the corpse on its line");
+        Assert(events2.Any(ev => ev.Key == "event.corpse_destroyed"), "corpse destroyed event from enemy attack");
+        Assert(events2.Any(ev => ev.Key == "event.shot" && ev.Args[0] == "Archer" && ev.Args[3] == "2"), "shot event stops at the corpse cell");
+        Assert(!events2.Any(ev => ev.Key == "event.miss"), "arrow hitting a corpse is not a miss");
+        Eq(p2.Hp, 18, "player behind the corpse is not hit");
+
+        // Charger rush destroys a corpse in its lane and stops before it.
+        var s3 = PatternState(engine, 622, "charger", 3, 2, 0, 3);
+        var p3 = PlayerOf(s3);
+        var e3 = EnemyOf(s3);
+        s3.Corpses.Add(new CorpseState { Id = s3.NextCorpseId++, X = 2, Y = 2, Hp = 1, MaxHp = 1 });
+        e3.PatternIndex = 2;
+        e3.LineDx = -1;
+        engine.EndTurn(s3);
+        Eq(s3.Corpses.Count, 0, "charger rush destroys the corpse in its lane");
+        Eq(e3.X, 3, "charger stops before the corpse cell");
+        Eq(p3.Hp, 18, "player behind the corpse is not hit");
+
+        // Hooker pull snags and destroys a corpse on its line without moving the player.
+        var s4 = PatternState(engine, 623, "hooker", 5, 2, 0, 2);
+        var p4 = PlayerOf(s4);
+        var e4 = EnemyOf(s4);
+        s4.Corpses.Add(new CorpseState { Id = s4.NextCorpseId++, X = 3, Y = 2, Hp = 1, MaxHp = 1 });
+        e4.PatternIndex = 2;
+        e4.LineDx = -1;
+        e4.LineDy = 0;
+        engine.EndTurn(s4);
+        Eq(s4.Corpses.Count, 0, "hooker pull destroys the corpse on its line");
+        Eq(p4.X, 0, "player behind the corpse is not pulled x");
+        Eq(p4.Y, 2, "player behind the corpse is not pulled y");
+
+        // Cleave hits the primary target and an adjacent corpse.
+        var s5 = SinglePlayerState(engine, 624);
+        var p5 = PlayerOf(s5);
+        var e5 = EnemyOf(s5);
+        ClearCards(p5);
+        ClearCards(e5);
+        p5.X = 1;
+        p5.Y = 1;
+        e5.X = 2;
+        e5.Y = 1;
+        e5.Hp = 50;
+        e5.MaxHp = 50;
+        s5.Corpses.Add(new CorpseState { Id = s5.NextCorpseId++, X = 2, Y = 0, Hp = 1, MaxHp = 1 });
+        PutInSlot(s5, p5, 0, "cleave");
+        engine.EndTurn(s5);
+        Eq(e5.Hp, 46, "cleave hits the enemy");
+        Eq(s5.Corpses.Count, 0, "cleave also destroys an adjacent corpse");
     }
 
     private static void WinAndReward()
@@ -1559,9 +1643,11 @@ internal static class Program
         var e = EnemyOf(s);
         e.PatternIndex = 2;
         e.LineDx = -1;
-        engine.EndTurn(s);
+        var hitEvents = new List<GameEvent>();
+        engine.EndTurn(s, hitEvents);
         Eq(p.Hp, 14, "arrow hits the player in the row");
         Eq(e.PatternIndex, 0, "fire wraps to move");
+        Assert(hitEvents.Any(ev => ev.Key == "event.shot" && ev.Args[0] == "Archer" && ev.Args[1] == "-1" && ev.Args[2] == "0" && ev.Args[3] == "5"), "shot event travels to the player cell");
 
         // An enemy in front is the first actor and takes the arrow.
         var s2 = PatternState(engine, 603, "archer", 5, 2, 0, 2);
@@ -1574,7 +1660,7 @@ internal static class Program
         Eq(p2.Hp, 18, "blocker takes the arrow instead of the player");
         Eq(blocker.Hp, 5, "blocker takes 4 damage");
 
-        // A corpse blocks the arrow.
+        // A corpse on the line blocks the arrow, takes the hit and is destroyed.
         var s3 = PatternState(engine, 604, "archer", 5, 2, 0, 2);
         var p3 = PlayerOf(s3);
         var e3 = EnemyOf(s3);
@@ -1584,17 +1670,22 @@ internal static class Program
         var events = new List<GameEvent>();
         engine.EndTurn(s3, events);
         Eq(p3.Hp, 18, "corpse blocks the arrow");
-        Assert(events.Any(ev => ev.Key == "event.miss"), "blocked arrow reports a miss");
+        Eq(s3.Corpses.Count, 0, "corpse on the arrow line is destroyed");
+        Assert(events.Any(ev => ev.Key == "event.corpse_destroyed"), "blocked arrow destroys the corpse");
+        Assert(events.Any(ev => ev.Key == "event.shot" && ev.Args[3] == "2"), "shot event stops at the corpse cell");
 
-        // Stepping out of the row dodges the arrow.
+        // Stepping out of the row dodges the arrow. The shot event still runs to the far edge.
         var s4 = PatternState(engine, 605, "archer", 5, 2, 0, 1);
         var p4 = PlayerOf(s4);
         var e4 = EnemyOf(s4);
         e4.PatternIndex = 2;
         e4.LineDx = -1;
-        engine.EndTurn(s4);
+        var missEvents = new List<GameEvent>();
+        engine.EndTurn(s4, missEvents);
         Eq(p4.Hp, 18, "arrow misses when the player leaves the row");
         Eq(p4.Y, 1, "player stayed out of the row");
+        Assert(missEvents.Any(ev => ev.Key == "event.miss"), "missed arrow reports a miss");
+        Assert(missEvents.Any(ev => ev.Key == "event.shot" && ev.Args[0] == "Archer" && ev.Args[1] == "-1" && ev.Args[2] == "0" && ev.Args[3] == "5"), "missed arrow still travels to the far edge");
     }
 
     private static void ChargerRush()
@@ -1626,9 +1717,11 @@ internal static class Program
         var e2 = EnemyOf(s2);
         e2.PatternIndex = 2;
         e2.LineDx = -1;
-        engine.EndTurn(s2);
+        var rushEvents = new List<GameEvent>();
+        engine.EndTurn(s2, rushEvents);
         Eq(p2.Hp, 12, "rush hits the player in the lane");
         Eq(e2.X, 1, "charger stops before the player");
+        Eq(rushEvents.Count(ev => ev.Key == "event.move" && ev.Args[0] == "Charger"), 2, "charger runs 2 cells during the rush");
 
         // Player leaves the row: rush misses and the charger runs to the lane end.
         var s3 = PatternState(engine, 608, "charger", 3, 2, 0, 3);

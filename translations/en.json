@@ -155,6 +155,7 @@
   "event.win": "All enemies are defeated. The room is won!",
   "event.lost": "You lost at 0 health.",
   "event.aim": "{0} marks its line.",
+  "event.shot": "{0} fires down its line.",
   "event.pull": "{0} pulls {1} {2:cell|cells}.",
   "event.miss": "{0}'s attack hits nothing.",
   "ui.round_resolved": "Turn {0} ended. Saved after the complete round.",
