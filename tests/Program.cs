@@ -53,6 +53,7 @@ internal static class Program
         Run("level markers and validation errors", LevelMarkerRules);
         Run("level game setup and walkability", LevelGameSetupAndWalking);
         Run("level camera and off-screen enemies", LevelCameraAndEnemyGating);
+        Run("hidden actors take no part in targeting or blocking", HiddenActorsTakeNoPart);
         Run("level corpses follow the camera window", LevelCorpseWindow);
         Run("level ends at the exit column", LevelEndCondition);
         Run("level test flow placement", LevelTestFlowPlacement);
@@ -133,7 +134,7 @@ internal static class Program
         };
         var file = new CardDataFile
         {
-            Cards = _baseData.CardsFile.Cards.Concat(extraCards).ToList(),
+            Cards = _baseData.CardsFile.Cards.Where(c => extraCards.All(e => e.Id != c.Id)).Concat(extraCards).ToList(),
             StartingDeck = _baseData.CardsFile.StartingDeck.ToList(),
             StartingSlots = _baseData.CardsFile.StartingSlots.ToList(),
             EnemyTemplates = _baseData.CardsFile.EnemyTemplates.ToDictionary(kv => kv.Key, kv => kv.Value),
@@ -1956,6 +1957,127 @@ internal static class Program
         Eq(far.X, 9, "newly visible enemy moves toward the player");
         Eq(near.X, 1, "off-screen ghoul does not move");
         Eq(p.Hp, hpSecond - 2, "only the visible enemy deals damage");
+    }
+
+    private static void HiddenActorsTakeNoPart()
+    {
+        // wide_cleave hits the on-screen primary but not a hidden enemy next to it.
+        var cleaveHall = Hall("cleave_hall", RoomTypes.CombatInside, 15, 2);
+        cleaveHall.Markers = new[] { "ghoul@9,2", "ghoul@8,2" };
+        var cleaveLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "cleave_hall")), cleaveHall);
+        Assert(cleaveLayout.IsValid, "cleave hall is valid: " + string.Join(" ", cleaveLayout.Errors));
+        var engine = Engine;
+        var cleaveState = engine.NewLevelGame(cleaveLayout, 101);
+        var cleavePlayer = PlayerOf(cleaveState);
+        var primary = cleaveState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 9);
+        var hidden = cleaveState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 8);
+        ClearCards(cleavePlayer);
+        ClearCards(primary);
+        ClearCards(hidden);
+        cleavePlayer.X = 10;
+        cleavePlayer.Y = 2;
+        Assert(!cleaveLayout.IsOnScreen(hidden.X, cleavePlayer.X), "secondary ghoul is outside the window");
+        int primaryHp = primary.Hp;
+        int hiddenHp = hidden.Hp;
+        PutInSlot(cleaveState, cleavePlayer, 0, "wide_cleave");
+        engine.EndTurn(cleaveState);
+        Eq(primary.Hp, primaryHp - 6, "wide_cleave hits the visible primary");
+        Eq(hidden.Hp, hiddenHp, "wide_cleave does not hit the hidden enemy");
+
+        // quick_step and advance have no target when the only enemy is hidden.
+        var targetHall = Hall("hidden_target_hall", RoomTypes.CombatInside, 15, 2);
+        targetHall.Markers = new[] { "ghoul@8,2" };
+        var targetLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "hidden_target_hall")), targetHall);
+        Assert(targetLayout.IsValid, "hidden target hall is valid: " + string.Join(" ", targetLayout.Errors));
+        foreach (string cardId in new[] { "quick_step", "advance" })
+        {
+            var state = engine.NewLevelGame(targetLayout, 102);
+            var player = PlayerOf(state);
+            var enemy = EnemyOf(state);
+            ClearCards(player);
+            ClearCards(enemy);
+            player.X = 10;
+            player.Y = 2;
+            Assert(!targetLayout.IsOnScreen(enemy.X, player.X), $"target ghoul is hidden for {cardId}");
+            PutInSlot(state, player, 0, cardId);
+            engine.EndTurn(state);
+            Eq(player.X, 10, $"{cardId} does not move toward a hidden enemy: x");
+            Eq(player.Y, 2, $"{cardId} does not move toward a hidden enemy: y");
+        }
+
+        // A detour path to a visible target goes through the hidden column behind the player.
+        var detourRows = new[]
+        {
+            "EEEEEEEE..EEEEE",
+            "EEEEEEEE.##EEEE",
+            "...............",
+            "EEEEEEEEEEEEEEE",
+            "EEEEEEEEEEEEEEE",
+            "EEEEEEEEEEEEEEE"
+        };
+        var enemyDetour = MakeSegment("enemy_detour_hall", RoomTypes.CombatInside, detourRows, new[] { 2 }, new[] { 2 }, "ghoul@9,0", "ghoul@8,1");
+        var enemyDetourLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "enemy_detour_hall")), enemyDetour);
+        Assert(enemyDetourLayout.IsValid, "enemy detour hall is valid: " + string.Join(" ", enemyDetourLayout.Errors));
+        var blockedState = engine.NewLevelGame(enemyDetourLayout, 103);
+        var blockedPlayer = PlayerOf(blockedState);
+        var targetEnemy = blockedState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 9);
+        var blockingEnemy = blockedState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 8);
+        ClearCards(blockedPlayer);
+        ClearCards(targetEnemy);
+        ClearCards(blockingEnemy);
+        blockedPlayer.X = 10;
+        blockedPlayer.Y = 2;
+        Assert(!enemyDetourLayout.IsOnScreen(blockingEnemy.X, blockedPlayer.X), "detour ghoul is outside the window");
+        PutInSlot(blockedState, blockedPlayer, 0, "quick_step");
+        engine.EndTurn(blockedState);
+        Eq(blockedPlayer.X, 8, "hidden enemy does not block the path through column 8: x");
+        Eq(blockedPlayer.Y, 2, "hidden enemy does not block the path through column 8: y");
+
+        var corpseDetour = MakeSegment("corpse_detour_hall", RoomTypes.CombatInside, detourRows, new[] { 2 }, new[] { 2 }, "ghoul@9,0");
+        var corpseDetourLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "corpse_detour_hall")), corpseDetour);
+        Assert(corpseDetourLayout.IsValid, "corpse detour hall is valid: " + string.Join(" ", corpseDetourLayout.Errors));
+        var walkState = engine.NewLevelGame(corpseDetourLayout, 104);
+        var walkPlayer = PlayerOf(walkState);
+        var walkTarget = EnemyOf(walkState);
+        ClearCards(walkPlayer);
+        ClearCards(walkTarget);
+        walkPlayer.X = 10;
+        walkPlayer.Y = 2;
+        walkState.Corpses.Add(new CorpseState { Id = walkState.NextCorpseId++, X = 8, Y = 1, Hp = 1, MaxHp = 1 });
+        Assert(!corpseDetourLayout.IsOnScreen(8, walkPlayer.X), "detour corpse is outside the window");
+        PutInSlot(walkState, walkPlayer, 0, "quick_step");
+        engine.EndTurn(walkState);
+        Eq(walkPlayer.X, 8, "hidden corpse does not block the path through column 8: x");
+        Eq(walkPlayer.Y, 2, "hidden corpse does not block the path through column 8: y");
+
+        // grave_knowledge skips a hidden corpse in range and takes a visible one.
+        var knowledgeEngine = EngineWith(CardDef("grave_knowledge", TargetRule.NearestCorpse, 2, Step(StepType.CorpseXp, 4)));
+        var corpseHall = Hall("knowledge_hall", RoomTypes.CombatInside, 15, 2);
+        var corpseLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "knowledge_hall")), corpseHall);
+        Assert(corpseLayout.IsValid, "knowledge hall is valid: " + string.Join(" ", corpseLayout.Errors));
+        var hiddenCorpseState = knowledgeEngine.NewLevelGame(corpseLayout, 105);
+        var hiddenCorpsePlayer = PlayerOf(hiddenCorpseState);
+        ClearCards(hiddenCorpsePlayer);
+        hiddenCorpsePlayer.X = 10;
+        hiddenCorpsePlayer.Y = 2;
+        hiddenCorpseState.Corpses.Add(new CorpseState { Id = hiddenCorpseState.NextCorpseId++, X = 8, Y = 2, Hp = 1, MaxHp = 1 });
+        PutInSlot(hiddenCorpseState, hiddenCorpsePlayer, 0, "grave_knowledge");
+        var hiddenEvents = new List<GameEvent>();
+        knowledgeEngine.EndTurn(hiddenCorpseState, hiddenEvents);
+        Eq(hiddenCorpseState.Corpses.Count, 1, "grave_knowledge leaves the hidden corpse");
+        Eq(hiddenCorpsePlayer.Xp, 0, "grave_knowledge gives no XP for a hidden corpse");
+        Assert(!hiddenEvents.Any(ev => ev.Key == "event.corpse_xp"), "hidden corpse has no XP event");
+
+        var visibleCorpseState = knowledgeEngine.NewLevelGame(corpseLayout, 106);
+        var visibleCorpsePlayer = PlayerOf(visibleCorpseState);
+        ClearCards(visibleCorpsePlayer);
+        visibleCorpsePlayer.X = 10;
+        visibleCorpsePlayer.Y = 2;
+        visibleCorpseState.Corpses.Add(new CorpseState { Id = visibleCorpseState.NextCorpseId++, X = 9, Y = 2, Hp = 1, MaxHp = 1 });
+        PutInSlot(visibleCorpseState, visibleCorpsePlayer, 0, "grave_knowledge");
+        knowledgeEngine.EndTurn(visibleCorpseState);
+        Eq(visibleCorpseState.Corpses.Count, 0, "grave_knowledge takes the visible corpse");
+        Eq(visibleCorpsePlayer.Xp, 4, "grave_knowledge gives XP for the visible corpse");
     }
 
     private static void LevelCorpseWindow()

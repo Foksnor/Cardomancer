@@ -696,7 +696,7 @@ public sealed class GameEngine
     private IEnumerable<ActorState> OpposingActors(GameState s, ActorState actor)
     {
         string opposingKind = actor.Kind == ActorKinds.Player ? ActorKinds.Enemy : ActorKinds.Player;
-        return s.Actors.Where(a => a.Alive && a.Kind == opposingKind);
+        return s.Actors.Where(a => a.Alive && a.Kind == opposingKind && IsOnScreen(s, a.X));
     }
 
     private ActorState? NearestOpposingActor(GameState s, ActorState actor, int maxRange)
@@ -837,7 +837,7 @@ public sealed class GameEngine
     private bool IsCellFree(GameState s, int x, int y, ActorState? ignore)
     {
         foreach (var a in s.Actors)
-            if (a.Alive && !ReferenceEquals(a, ignore) && a.X == x && a.Y == y) return false;
+            if (a.Alive && !ReferenceEquals(a, ignore) && IsOnScreen(s, a.X) && a.X == x && a.Y == y) return false;
         foreach (var c in s.Corpses)
             if (c.Hp > 0 && IsOnScreen(s, c.X) && c.X == x && c.Y == y) return false;
         return true;
@@ -853,7 +853,7 @@ public sealed class GameEngine
 
         var blocked = new HashSet<(int x, int y)>();
         foreach (var a in s.Actors)
-            if (a.Alive && !ReferenceEquals(a, mover)) blocked.Add((a.X, a.Y));
+            if (a.Alive && !ReferenceEquals(a, mover) && IsOnScreen(s, a.X)) blocked.Add((a.X, a.Y));
         foreach (var c in s.Corpses)
             if (c.Hp > 0 && IsOnScreen(s, c.X)) blocked.Add((c.X, c.Y));
 
