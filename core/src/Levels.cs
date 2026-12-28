@@ -316,7 +316,7 @@ public static class LevelFiles
 
 public static class LevelRules
 {
-    /// <summary>Columns the orthographic camera shows at once. The window starts one column behind the player and keeps the player fully framed.</summary>
+    /// <summary>Columns the room camera aims to show at the play row. The camera centre sits ahead of the player, so the player is on the left side of the view.</summary>
     public const int DefaultViewColumns = 18;
 
     /// <summary>Picks a segment of the given room type. The same seed and files always give the same pick.</summary>
@@ -332,17 +332,59 @@ public static class LevelRules
         return paths[(int)index];
     }
 
-    /// <summary>Left column of the camera's visible window when the player stands at playerX.</summary>
-    public static int VisibleLeft(int playerX, int levelWidth, int viewWidth)
-    {
-        int maxLeft = Math.Max(0, levelWidth - viewWidth);
-        return Math.Clamp(playerX - 1, 0, maxLeft);
-    }
+}
 
-    public static bool IsOnScreen(int x, int playerX, int levelWidth, int viewWidth)
+/// <summary>
+/// Perspective room camera and its exact on-screen test. The room view builds its Camera3D from these
+/// values, and the headless tests use this same projection when Godot is not running.
+/// </summary>
+public static class LevelCamera
+{
+    /// <summary>Vertical field of view in degrees, like main's test room.</summary>
+    public const float FovDegrees = 40f;
+
+    /// <summary>Aspect of the room viewport in GameRoot (1280 x 412).</summary>
+    public const float RoomAspect = 1280f / 412f;
+
+    /// <summary>Camera height above the floor.</summary>
+    public const float Height = 5.93f;
+
+    /// <summary>Camera distance behind the look target along z.</summary>
+    public const float Back = 4.65f;
+
+    /// <summary>Z of the look target on the band centre line.</summary>
+    public const float LookTargetZ = 0.25f;
+
+    /// <summary>Camera centre ahead of the player in columns, so the play row shows columns playerX-1..playerX+16.</summary>
+    public const float CentreAhead = 7.9f;
+
+    /// <summary>Height of the cell centre point that the on-screen test projects.</summary>
+    public const float CellCentreHeight = 0.05f;
+
+    /// <summary>World x of the camera centre when the player stands at playerX.</summary>
+    public static float CentreX(int playerX) => playerX + CentreAhead;
+
+    /// <summary>True when the centre of cell (x, y) projects inside the viewport for a camera at cameraX.</summary>
+    public static bool IsCellOnScreen(float cameraX, int x, int y, int bandHeight)
     {
-        int left = VisibleLeft(playerX, levelWidth, viewWidth);
-        return x >= left && x < left + viewWidth;
+        float worldZ = y - (bandHeight - 1) / 2f;
+        float dx = x - cameraX;
+        float dy = CellCentreHeight - Height;
+        float dz = worldZ - (LookTargetZ + Back);
+
+        // The camera looks at (cameraX, 0, LookTargetZ) and has no yaw or roll, so right is +x.
+        float fy = -Height;
+        float fz = -Back;
+        float length = MathF.Sqrt(fy * fy + fz * fz);
+        fy /= length;
+        fz /= length;
+
+        float forward = dy * fy + dz * fz;
+        if (forward <= 0f) return false;
+        float up = -dy * fz + dz * fy;
+        float halfHeight = forward * MathF.Tan(FovDegrees * MathF.PI / 360f);
+        float halfWidth = halfHeight * RoomAspect;
+        return MathF.Abs(dx) <= halfWidth && MathF.Abs(up) <= halfHeight;
     }
 }
 
@@ -407,12 +449,18 @@ public sealed class LevelLayout
 
     public bool AtExit(int x) => Width > 0 && x >= ExitX;
 
-    public int VisibleLeft(int playerX) => LevelRules.VisibleLeft(playerX, Width, ViewWidth);
+    /// <summary>
+    /// On-screen test installed by the view: (x, y, playerX) returns true when the view draws that cell.
+    /// Null uses the core perspective projection, which matches the room camera.
+    /// </summary>
+    public Func<int, int, int, bool>? OnScreenTest { get; set; }
 
-    public bool IsOnScreen(int x, int playerX) => LevelRules.IsOnScreen(x, playerX, Width, ViewWidth);
+    /// <summary>True when the view draws cell (x, y) while the player stands at playerX.</summary>
+    public bool IsOnScreen(int x, int y, int playerX) =>
+        OnScreenTest?.Invoke(x, y, playerX) ?? LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), x, y, BandHeight);
 
-    /// <summary>World x of the camera centre. The orthographic camera is ViewWidth cells wide, so its view matches IsOnScreen exactly.</summary>
-    public float CameraCenterX(int playerX) => VisibleLeft(playerX) + (ViewWidth - 1) / 2f;
+    /// <summary>World x of the camera centre while the player stands at playerX.</summary>
+    public float CameraCenterX(int playerX) => LevelCamera.CentreX(playerX);
 }
 
 /// <summary>Turns a level file and its segment data into one placed grid. This is the single placement rule.</summary>

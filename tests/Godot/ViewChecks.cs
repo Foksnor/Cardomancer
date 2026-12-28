@@ -12,7 +12,7 @@ public partial class ViewChecks : Node
     private int _passed;
     private int _failed;
 
-    public override void _Ready()
+    public override async void _Ready()
     {
         var data = GameData.Load(
             Godot.FileAccess.GetFileAsString("res://data/balance.json"),
@@ -20,7 +20,7 @@ public partial class ViewChecks : Node
         var loc = Loc.FromJson(Godot.FileAccess.GetFileAsString("res://translations/en.json"));
 
         CheckCatalog(data);
-        CheckCamera(data, loc);
+        await CheckCamera(data, loc);
 
         GD.Print($"Godot checks passed: {_passed}, failed: {_failed}");
         GetTree().Quit(_failed == 0 ? 0 : 1);
@@ -105,38 +105,112 @@ public partial class ViewChecks : Node
         }
     }
 
-    private void CheckCamera(GameData data, Loc loc)
+    private async System.Threading.Tasks.Task CheckCamera(GameData data, Loc loc)
     {
         var level = LevelCatalog.Load(LevelCatalog.TestLevelPath, data, out string error);
         Check(level != null, "real test level loads through LevelCatalog.Load: " + error);
         if (level == null) return;
 
+        // Use the same 1280 x 412 room viewport as GameRoot, so the projection is the real one.
+        var container = new SubViewportContainer { Size = new Vector2(1280, 412) };
+        AddChild(container);
+        var viewport = new SubViewport
+        {
+            Size = new Vector2I(1280, 412),
+            OwnWorld3D = true,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Always
+        };
+        container.AddChild(viewport);
         var room = new RoomView();
-        AddChild(room);
+        viewport.AddChild(room);
         room.SetLevel(level.Layout, level.Scenes);
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
         var camera = room.FindChildren("*", "Camera3D", true, false).OfType<Camera3D>().Single();
-        Check(camera.Projection == Camera3D.ProjectionType.Orthogonal, "RoomView camera is orthographic");
-        Check(camera.KeepAspect == Camera3D.KeepAspectEnum.Width, "RoomView camera keeps the width aspect");
-        Check(Mathf.IsEqualApprox(camera.Size, level.Layout.ViewWidth), "RoomView camera size equals the view width");
-        Check(Mathf.IsEqualApprox(camera.Size, LevelRules.DefaultViewColumns), "RoomView camera shows the 18-column window");
-
         var rig = room.GetNode<Node3D>("CameraRig");
+        Check(camera.Projection == Camera3D.ProjectionType.Perspective, "RoomView camera is perspective");
+        Check(Mathf.IsEqualApprox(camera.Fov, LevelCamera.FovDegrees), "RoomView camera uses the 40 degree field of view");
+        Check(camera.KeepAspect == Camera3D.KeepAspectEnum.Height, "RoomView camera keeps the height aspect like main");
         Check(Mathf.IsEqualApprox(rig.Position.X, level.Layout.CameraCenterX(level.Layout.StartX)),
-            "RoomView camera starts on the window centre at the level start");
+            "RoomView camera starts at the centre for the level start");
+        Check(Mathf.IsEqualApprox(camera.Position.Y, LevelCamera.Height) && Mathf.IsEqualApprox(camera.Position.Z, LevelCamera.LookTargetZ + LevelCamera.Back),
+            "RoomView camera sits at the shared perspective position");
 
         var engine = new GameEngine(data, loc);
         var state = engine.NewLevelGame(level.Layout, 77);
-        room.Sync(state, data, loc);
         var player = engine.Player(state)!;
+        room.Sync(state, data, loc);
+
+        // Direct projection with the real Camera3D at the camera centre for a player column.
+        bool Projected(int playerX, int x, int y)
+        {
+            rig.Position = new Vector3(level.Layout.CameraCenterX(playerX), 0f, 0f);
+            var point = room.CellPosition(x, y);
+            point.Y = LevelCamera.CellCentreHeight;
+            if (camera.IsPositionBehind(point)) return false;
+            Vector2 screen = camera.UnprojectPosition(point);
+            return viewport.GetVisibleRect().HasPoint(screen);
+        }
+
+        int viewMismatches = 0;
+        int coreMismatches = 0;
+        int sampled = 0;
+        foreach (int playerX in new[] { 0, 10, 40, 87 })
+        {
+            for (int row = 0; row < level.Layout.BandHeight; row++)
+            {
+                for (int x = 0; x < level.Layout.Width; x++)
+                {
+                    bool expected = Projected(playerX, x, row);
+                    if (room.IsCellOnScreen(x, row, playerX) != expected) viewMismatches++;
+                    if (level.Layout.IsOnScreen(x, row, playerX) != expected) viewMismatches++;
+                    if (LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), x, row, level.Layout.BandHeight) != expected) coreMismatches++;
+                    sampled++;
+                }
+            }
+        }
+        Check(viewMismatches == 0, $"RoomView.IsCellOnScreen matches the real camera projection on {sampled} cells");
+        Check(coreMismatches == 0, $"the core projection matches the real camera projection on {sampled} cells");
+
+        // The play row shows about 18 columns, the player is left of centre, and the camera snaps to the player.
         player.X = 10;
         room.Sync(state, data, loc);
         Check(Mathf.IsEqualApprox(rig.Position.X, level.Layout.CameraCenterX(10)),
-            "RoomView camera snaps to the new window as soon as the player moves");
-        Check(Mathf.IsEqualApprox(rig.Position.X, 9 + (level.Layout.ViewWidth - 1) / 2f),
-            "RoomView camera at player column 10 centres the 9..26 window");
+            "RoomView camera snaps to the player column as soon as the player moves");
+        int visible = 0, left = -1, right = -1;
+        for (int x = 0; x < level.Layout.Width; x++)
+        {
+            if (!room.IsCellOnScreen(x, 2, 10)) continue;
+            if (visible == 0) left = x;
+            right = x;
+            visible++;
+        }
+        Check(visible == LevelRules.DefaultViewColumns, $"the play row shows 18 columns (got {visible})");
+        Check(left == 9 && right == 26, $"the view at player column 10 covers columns 9..26 (got {left}..{right})");
+        Check(10 - left < (right - left) / 2f, "the player sits left of the centre of the view");
+        Check(!room.IsCellOnScreen(8, 2, 10), "column 8 behind the player is hidden at the play row");
+        Check(!room.IsCellOnScreen(27, 2, 10), "column 27 ahead is hidden at the play row");
+        Check(room.IsCellOnScreen(27, 0, 10), "a far row shows column 27 while the play row hides it");
+        Check(!room.IsCellOnScreen(10, 5, 10), "a near row hides column 10 while the play row shows it");
 
-        RemoveChild(room);
-        room.Free();
+        // RoomView.IsCellOnScreen also works when the rig is still at another player column (mid-turn queries).
+        player.X = 10;
+        room.Sync(state, data, loc);
+        var queried = new List<(int playerX, int row, int x, bool onScreen)>();
+        foreach (int playerX in new[] { 0, 40, 87 })
+        {
+            for (int row = 0; row < level.Layout.BandHeight; row++)
+            for (int x = 0; x < level.Layout.Width; x++)
+                queried.Add((playerX, row, x, room.IsCellOnScreen(x, row, playerX)));
+        }
+        bool rigStayed = Mathf.IsEqualApprox(rig.Position.X, level.Layout.CameraCenterX(10));
+        int shifted = 0;
+        foreach (var q in queried)
+            if (q.onScreen != Projected(q.playerX, q.x, q.row)) shifted++;
+        Check(rigStayed, "RoomView.IsCellOnScreen does not move the camera rig");
+        Check(shifted == 0, $"RoomView.IsCellOnScreen projects for the queried player column while the rig stands elsewhere ({shifted} mismatches)");
+
+        RemoveChild(container);
+        container.Free();
     }
 }

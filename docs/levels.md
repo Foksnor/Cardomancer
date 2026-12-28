@@ -27,7 +27,9 @@ A segment is a scene whose root uses `src/SegmentScene.cs`. The root fields are 
 
 ## Camera and active cells
 
-The camera is orthographic and shows exactly `LevelRules.DefaultViewColumns` (18) columns. The window starts one column behind the player and stops at the level edges. Enemies and corpses outside the window are hidden and take no part in the turn: they do not act, are not targeted and do not block movement.
+The camera is perspective with the same 40 degree field of view and angle as main's test room. It follows the player and shows about `LevelRules.DefaultViewColumns` (18) columns of the play row: columns `playerX-1` to `playerX+16`, so the player sits on the left side of the view. Perspective makes the visible columns differ per row: far rows show more columns and near rows show fewer.
+
+A cell counts as on screen only when its centre is really drawn in the room viewport. The room view tests each cell with the actual `Camera3D` and installs that test on the layout, and gameplay uses it for acting, targeting, cleave, blocking and corpses. Enemies and corpses outside the view are hidden and take no part in the turn: they do not act, are not targeted and do not block movement.
 
 ## End of a level
 

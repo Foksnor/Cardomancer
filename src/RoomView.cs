@@ -34,9 +34,9 @@ public partial class RoomView : Node3D
     private static readonly Color ActorIconColor = Colors.White;
     private static readonly Color CorpseIconColor = new(0.72f, 0.76f, 0.84f, 0.95f);
 
-    // Orthographic camera tilted down at the row band. Its width is the level's view window.
-    private static readonly Vector3 CameraLookTarget = new(0f, 0.52f, -0.42f);
-    private static readonly Vector3 CameraOffset = new(0f, 7.6f, 5.95f);
+    // Perspective camera tilted down at the row band, like main's test room. The rig follows the player.
+    private static readonly Vector3 CameraLookTarget = new(0f, 0f, LevelCamera.LookTargetZ);
+    private static readonly Vector3 CameraPosition = new(0f, LevelCamera.Height, LevelCamera.LookTargetZ + LevelCamera.Back);
 
     private Node3D? _dynamic;
     private Node3D? _levelRoot;
@@ -83,9 +83,9 @@ public partial class RoomView : Node3D
         AddChild(_cameraRig);
         _camera = new Camera3D
         {
-            Projection = Camera3D.ProjectionType.Orthogonal,
-            KeepAspect = Camera3D.KeepAspectEnum.Width,
-            Position = CameraLookTarget + CameraOffset,
+            Fov = LevelCamera.FovDegrees,
+            KeepAspect = Camera3D.KeepAspectEnum.Height,
+            Position = CameraPosition,
             Current = true
         };
         _cameraRig.AddChild(_camera);
@@ -109,13 +109,18 @@ public partial class RoomView : Node3D
 
         _layout = layout;
         _segmentScenes = scenes;
-        if (_camera != null) _camera.Size = layout.ViewWidth;
+        _layout.OnScreenTest = IsCellOnScreen;
         _levelRoot = new Node3D { Name = "Level" };
         AddChild(_levelRoot);
         if (_dynamic != null) MoveChild(_levelRoot, _dynamic.GetIndex());
         BuildLevelVisuals();
 
         if (_cameraRig != null) _cameraRig.Position = new Vector3(layout.CameraCenterX(layout.StartX), 0f, 0f);
+    }
+
+    public override void _ExitTree()
+    {
+        if (_layout != null) _layout.OnScreenTest = null;
     }
 
     private void ClearDynamicNodes()
@@ -327,6 +332,31 @@ public partial class RoomView : Node3D
         return root;
     }
 
+    /// <summary>
+    /// True when the centre of cell (x, y) is really drawn in the room viewport while the player stands
+    /// at playerX. It projects the cell through the actual Camera3D at the camera centre for that player
+    /// column; the rig only moves along x, so shifting the point by the rig difference gives that view.
+    /// </summary>
+    public bool IsCellOnScreen(int x, int y, int playerX)
+    {
+        if (_layout == null || _camera == null || _cameraRig == null) return true;
+        float rigShift = _layout.CameraCenterX(playerX) - _cameraRig.Position.X;
+        var point = CellScreenPoint(x, y) - new Vector3(rigShift, 0f, 0f);
+        if (_camera.IsPositionBehind(point)) return false;
+        var viewport = _camera.GetViewport();
+        if (viewport == null) return true;
+        Vector2 screen = _camera.UnprojectPosition(point);
+        return viewport.GetVisibleRect().HasPoint(screen);
+    }
+
+    /// <summary>World point at the centre of a cell that the on-screen test projects.</summary>
+    private Vector3 CellScreenPoint(int x, int y)
+    {
+        var cell = CellPosition(x, y);
+        cell.Y = LevelCamera.CellCentreHeight;
+        return cell;
+    }
+
     /// <summary>World position of a grid cell on the whole level. Height is visual only.</summary>
     public Vector3 CellPosition(int x, int y)
     {
@@ -360,7 +390,7 @@ public partial class RoomView : Node3D
             }
             if (!node.IsMoving)
                 node.Root.Position = CellPosition(actor.X, actor.Y);
-            node.Root.Visible = !hasPlayer || actor.Kind == ActorKinds.Player || _layout.IsOnScreen(actor.X, player!.X);
+            node.Root.Visible = !hasPlayer || actor.Kind == ActorKinds.Player || _layout.IsOnScreen(actor.X, actor.Y, player!.X);
             UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, actor.Hp, actor.MaxHp);
         }
         foreach (var id in _actors.Keys.ToList())
@@ -387,7 +417,7 @@ public partial class RoomView : Node3D
                 _corpses[corpse.Id] = node;
             }
             node.Root.Position = CellPosition(corpse.X, corpse.Y);
-            node.Root.Visible = !hasPlayer || _layout.IsOnScreen(corpse.X, player!.X);
+            node.Root.Visible = !hasPlayer || _layout.IsOnScreen(corpse.X, corpse.Y, player!.X);
             UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, corpse.Hp, corpse.MaxHp);
         }
         foreach (var id in _corpses.Keys.ToList())

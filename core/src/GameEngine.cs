@@ -181,12 +181,12 @@ public sealed class GameEngine
     public ActorState? ActorAt(GameState s, int x, int y) => s.Actors.FirstOrDefault(a => a.Alive && a.X == x && a.Y == y);
     public CorpseState? CorpseAt(GameState s, int x, int y) => s.Corpses.FirstOrDefault(c => c.Hp > 0 && c.X == x && c.Y == y);
 
-    /// <summary>Only cells in the camera window take part. The window follows the player; without a level every cell counts.</summary>
-    private bool IsOnScreen(GameState s, int x)
+    /// <summary>Only cells the camera really draws take part. The camera follows the player; without a level every cell counts.</summary>
+    private bool IsOnScreen(GameState s, int x, int y)
     {
         if (Layout == null) return true;
         var player = Player(s);
-        return player == null || Layout.IsOnScreen(x, player.X);
+        return player == null || Layout.IsOnScreen(x, y, player.X);
     }
 
     // ---------------------------------------------------------------- turn flow
@@ -358,7 +358,7 @@ public sealed class GameEngine
         foreach (var enemy in s.Actors.Where(a => a.Kind == ActorKinds.Enemy && a.Alive).ToList())
         {
             if (!enemy.Alive || !player.Alive) continue;
-            if (!IsOnScreen(s, enemy.X)) continue;
+            if (!IsOnScreen(s, enemy.X, enemy.Y)) continue;
             EnemyActivate(s, enemy, events);
         }
 
@@ -680,7 +680,7 @@ public sealed class GameEngine
             case TargetRule.NearestCorpse:
             {
                 var corpse = s.Corpses
-                    .Where(c => c.Hp > 0 && IsOnScreen(s, c.X) && Distance(actor.X, actor.Y, c.X, c.Y) <= def.Range)
+                    .Where(c => c.Hp > 0 && IsOnScreen(s, c.X, c.Y) && Distance(actor.X, actor.Y, c.X, c.Y) <= def.Range)
                     .OrderBy(c => Distance(actor.X, actor.Y, c.X, c.Y))
                     .ThenBy(c => c.Id)
                     .FirstOrDefault();
@@ -696,7 +696,7 @@ public sealed class GameEngine
     private IEnumerable<ActorState> OpposingActors(GameState s, ActorState actor)
     {
         string opposingKind = actor.Kind == ActorKinds.Player ? ActorKinds.Enemy : ActorKinds.Player;
-        return s.Actors.Where(a => a.Alive && a.Kind == opposingKind && IsOnScreen(s, a.X));
+        return s.Actors.Where(a => a.Alive && a.Kind == opposingKind && IsOnScreen(s, a.X, a.Y));
     }
 
     private ActorState? NearestOpposingActor(GameState s, ActorState actor, int maxRange)
@@ -837,9 +837,9 @@ public sealed class GameEngine
     private bool IsCellFree(GameState s, int x, int y, ActorState? ignore)
     {
         foreach (var a in s.Actors)
-            if (a.Alive && !ReferenceEquals(a, ignore) && IsOnScreen(s, a.X) && a.X == x && a.Y == y) return false;
+            if (a.Alive && !ReferenceEquals(a, ignore) && IsOnScreen(s, a.X, a.Y) && a.X == x && a.Y == y) return false;
         foreach (var c in s.Corpses)
-            if (c.Hp > 0 && IsOnScreen(s, c.X) && c.X == x && c.Y == y) return false;
+            if (c.Hp > 0 && IsOnScreen(s, c.X, c.Y) && c.X == x && c.Y == y) return false;
         return true;
     }
 
@@ -853,9 +853,9 @@ public sealed class GameEngine
 
         var blocked = new HashSet<(int x, int y)>();
         foreach (var a in s.Actors)
-            if (a.Alive && !ReferenceEquals(a, mover) && IsOnScreen(s, a.X)) blocked.Add((a.X, a.Y));
+            if (a.Alive && !ReferenceEquals(a, mover) && IsOnScreen(s, a.X, a.Y)) blocked.Add((a.X, a.Y));
         foreach (var c in s.Corpses)
-            if (c.Hp > 0 && IsOnScreen(s, c.X)) blocked.Add((c.X, c.Y));
+            if (c.Hp > 0 && IsOnScreen(s, c.X, c.Y)) blocked.Add((c.X, c.Y));
 
         var parent = new Dictionary<(int x, int y), (int x, int y)>();
         var queue = new Queue<(int x, int y)>();

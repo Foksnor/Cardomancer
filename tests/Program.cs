@@ -1418,7 +1418,7 @@ internal static class Program
     // ------------------------------------------------------------------ level builder tests
 
     private const int LevelBandHeight = 6;
-    private const int LevelViewWidth = 6;
+    private const int LevelViewWidth = LevelRules.DefaultViewColumns;
 
     private static SegmentDef MakeSegment(string id, string roomType, string[] rows, int[] entryRows, int[] exitRows, params string[] markers)
     {
@@ -1791,14 +1791,14 @@ internal static class Program
         // Walkability: empty and wall cells block, floor allows. The enemy stays off-screen for these turns.
         var stepRows = new[]
         {
-            "EEEEEEEE",
-            "EEEEEEEE",
-            "........",
-            "########",
-            "EEEEEEEE",
-            "EEEEEEEE"
+            "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+            "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+            "..............................",
+            "##############################",
+            "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+            "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
         };
-        var stepRoom = MakeSegment("step_hall", RoomTypes.CombatInside, stepRows, new[] { 2 }, new[] { 2 }, "ghoul@7,2");
+        var stepRoom = MakeSegment("step_hall", RoomTypes.CombatInside, stepRows, new[] { 2 }, new[] { 2 }, "ghoul@29,2");
         var stepLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "step_hall")), stepRoom);
         Assert(stepLayout.IsValid, "step hall is valid: " + string.Join(" ", stepLayout.Errors));
         var walkEngine = Engine;
@@ -1814,7 +1814,7 @@ internal static class Program
         walkEngine.EndTurn(walk);
         Eq(wp.X, 0, "wall blocks right: x");
         Eq(wp.Y, 2, "wall blocks right: y");
-        Assert(we.X == 7, "off-screen enemy did not move during the walk checks");
+        Assert(we.X == 29, "off-screen enemy did not move during the walk checks");
         walkEngine.StartNextTurn(walk);
         EquipOnly(walk, wp, "move_forward", out _);
         walkEngine.EndTurn(walk);
@@ -1823,8 +1823,8 @@ internal static class Program
 
         // Walk across a seam between two hall segments with Forward.
         var seamOne = Hall("walk_one", RoomTypes.CombatInside, 4, 2);
-        var seamTwo = Hall("walk_two", RoomTypes.CombatInside, 5, 2);
-        seamTwo.Markers = new[] { "ghoul@4,2" };
+        var seamTwo = Hall("walk_two", RoomTypes.CombatInside, 20, 2);
+        seamTwo.Markers = new[] { "ghoul@19,2" };
         var seamLayout = BuildLayout(LevelWith(
             Slot(RoomTypes.CombatInside, "walk_one"),
             Slot(RoomTypes.CombatInside, "walk_two")), seamOne, seamTwo);
@@ -1872,43 +1872,45 @@ internal static class Program
 
     private static void LevelCameraAndEnemyGating()
     {
-        var levelWidth = 14;
-        Eq(LevelRules.VisibleLeft(0, levelWidth, 6), 0, "camera starts at column 0");
-        Eq(LevelRules.VisibleLeft(1, levelWidth, 6), 0, "player one step forward still fits in the first window");
-        Eq(LevelRules.VisibleLeft(2, levelWidth, 6), 1, "camera follows after the first step");
-        Eq(LevelRules.VisibleLeft(8, levelWidth, 6), 7, "camera shows 7..12 at column 8");
-        Eq(LevelRules.VisibleLeft(13, levelWidth, 6), 8, "camera clamps at the level end");
-        Eq(LevelRules.VisibleLeft(3, 4, 6), 0, "short level keeps the window at 0");
-        Assert(LevelRules.IsOnScreen(5, 0, levelWidth, 6), "column 5 is in the first window");
-        Assert(!LevelRules.IsOnScreen(6, 0, levelWidth, 6), "column 6 is outside the first window");
-        Assert(LevelRules.IsOnScreen(12, 8, levelWidth, 6) && !LevelRules.IsOnScreen(13, 8, levelWidth, 6), "window at column 8 is 7..12");
-        Assert(new LevelLayout { Width = levelWidth, ViewWidth = 6 }.VisibleLeft(8) == 7, "layout camera window uses the same rule");
-
-        int wide = LevelRules.DefaultViewColumns;
-        Eq(LevelRules.VisibleLeft(0, 88, wide), 0, "wide camera window starts at column 0");
-        Assert(LevelRules.IsOnScreen(17, 0, 88, wide) && !LevelRules.IsOnScreen(18, 0, 88, wide), "wide window at start is 0..17");
-        Eq(LevelRules.VisibleLeft(87, 88, wide), 70, "wide window clamps to the last 18 columns");
-        Assert(LevelRules.IsOnScreen(87, 87, 88, wide), "player at level end is in the wide window");
-        Eq(LevelRules.VisibleLeft(10, 88, wide), 9, "wide window at player column 10 starts at column 9");
-        Assert(LevelRules.IsOnScreen(26, 10, 88, wide) && !LevelRules.IsOnScreen(27, 10, 88, wide), "wide window at column 10 is 9..26");
-        Assert(!LevelRules.IsOnScreen(28, 10, 88, wide), "a ghoul at column 28 is hidden at player column 10 with the 18-column camera");
-
-        // The orthographic camera is ViewWidth cells wide around CameraCenterX, so its view matches IsOnScreen.
-        var wideLayout = new LevelLayout { Width = 88, ViewWidth = wide };
-        for (int playerX = 0; playerX < wideLayout.Width; playerX++)
+        // The real perspective view: the play row (row 2 of 6) shows the 18 columns playerX-1..playerX+16.
+        const int band = 6;
+        const int playerX = 10;
+        int visible = 0, left = 0, right = 0;
+        for (int x = 0; x < 88; x++)
         {
-            float left = wideLayout.CameraCenterX(playerX) - wideLayout.ViewWidth / 2f;
-            float right = left + wideLayout.ViewWidth;
-            for (int x = 0; x < wideLayout.Width; x++)
+            if (!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), x, 2, band)) continue;
+            if (visible == 0) left = x;
+            right = x;
+            visible++;
+        }
+        Eq(visible, LevelRules.DefaultViewColumns, "the play row shows 18 columns");
+        Eq(left, playerX - 1, "the view starts one column behind the player");
+        Eq(right, playerX + 16, "the view reaches 16 columns ahead of the player");
+        Assert(playerX - left < (right - left) / 2f, "the player sits left of the centre of the view");
+        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 8, 2, band), "column 8 behind the player is hidden at the play row");
+        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 27, 2, band), "column 27 ahead is hidden at the play row");
+
+        // Perspective makes the visible columns differ per row: far rows show more, near rows fewer.
+        Assert(LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 27, 0, band) && !LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 27, 2, band),
+            "a far row shows a column that the play row hides");
+        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 10, 5, band) && LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 10, 2, band),
+            "a near row hides a column that the play row shows");
+        foreach (int px in new[] { 0, 10, 40, 87 })
+        {
+            for (int row = 0; row < band; row++)
             {
-                bool inCamera = x + 0.5f > left && x - 0.5f < right;
-                Eq(inCamera, wideLayout.IsOnScreen(x, playerX), $"camera column {x} at player column {playerX} matches the window rule");
+                for (int x = 0; x < 88; x++)
+                {
+                    bool projected = LevelCamera.IsCellOnScreen(LevelCamera.CentreX(px), x, row, band);
+                    Eq(projected, new LevelLayout { Width = 88, BandHeight = band, ViewWidth = LevelRules.DefaultViewColumns }.IsOnScreen(x, row, px),
+                        $"layout on-screen rule matches the projection for column {x} row {row} at player column {px}");
+                }
             }
         }
-        Assert(wideLayout.VisibleLeft(10) == 10 - 1 && wideLayout.CameraCenterX(10) - wide / 2f == 10 - 1.5f, "player at column 10 stays one and a half cells from the left edge of the wide view");
+        Eq(LevelCamera.CentreX(10), 17.9f, "camera centre follows the player");
 
-        var hall = Hall("gate_hall", RoomTypes.CombatInside, 14, 2);
-        hall.Markers = new[] { "ghoul@2,2", "carrion_ghoul@10,2" };
+        var hall = Hall("gate_hall", RoomTypes.CombatInside, 30, 2);
+        hall.Markers = new[] { "ghoul@2,2", "carrion_ghoul@25,2" };
         var layout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "gate_hall")), hall);
         Assert(layout.IsValid, "gate hall is valid: " + string.Join(" ", layout.Errors));
 
@@ -1916,7 +1918,7 @@ internal static class Program
         var s = engine.NewLevelGame(layout, 2026);
         var p = PlayerOf(s);
         var near = s.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 2);
-        var far = s.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 10);
+        var far = s.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 25);
         ClearCards(p);
         ClearCards(near);
         ClearCards(far);
@@ -1930,15 +1932,15 @@ internal static class Program
         Assert(!events.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "off-screen enemy emits no act event");
         Eq(near.X, 1, "on-screen ghoul moves toward the player");
         Eq(p.Hp, hpBefore - 2, "only the on-screen ghoul deals damage");
-        Eq(far.X, 10, "off-screen enemy does not move");
+        Eq(far.X, 25, "off-screen enemy does not move");
         Assert(!events.Any(ev => ev.Key == "event.move" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "off-screen enemy has no move event");
 
         // Move the player forward so now only the far enemy is on-screen.
         engine.StartNextTurn(s);
-        p.X = 8;
+        p.X = 23;
         p.Y = 2;
         near.X = 1;
-        far.X = 10;
+        far.X = 25;
         ClearCards(p);
         ClearCards(near);
         ClearCards(far);
@@ -1954,7 +1956,7 @@ internal static class Program
         engine.EndTurn(s, secondEvents);
         Assert(secondEvents.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "far enemy acts when the camera reaches it");
         Assert(!secondEvents.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.ghoul.name")), "near enemy is skipped after it leaves the view");
-        Eq(far.X, 9, "newly visible enemy moves toward the player");
+        Eq(far.X, 24, "newly visible enemy moves toward the player");
         Eq(near.X, 1, "off-screen ghoul does not move");
         Eq(p.Hp, hpSecond - 2, "only the visible enemy deals damage");
     }
@@ -1976,7 +1978,7 @@ internal static class Program
         ClearCards(hidden);
         cleavePlayer.X = 10;
         cleavePlayer.Y = 2;
-        Assert(!cleaveLayout.IsOnScreen(hidden.X, cleavePlayer.X), "secondary ghoul is outside the window");
+        Assert(!cleaveLayout.IsOnScreen(hidden.X, hidden.Y, cleavePlayer.X), "secondary ghoul is outside the window");
         int primaryHp = primary.Hp;
         int hiddenHp = hidden.Hp;
         PutInSlot(cleaveState, cleavePlayer, 0, "wide_cleave");
@@ -1998,7 +2000,7 @@ internal static class Program
             ClearCards(enemy);
             player.X = 10;
             player.Y = 2;
-            Assert(!targetLayout.IsOnScreen(enemy.X, player.X), $"target ghoul is hidden for {cardId}");
+            Assert(!targetLayout.IsOnScreen(enemy.X, enemy.Y, player.X), $"target ghoul is hidden for {cardId}");
             PutInSlot(state, player, 0, cardId);
             engine.EndTurn(state);
             Eq(player.X, 10, $"{cardId} does not move toward a hidden enemy: x");
@@ -2027,7 +2029,7 @@ internal static class Program
         ClearCards(blockingEnemy);
         blockedPlayer.X = 10;
         blockedPlayer.Y = 2;
-        Assert(!enemyDetourLayout.IsOnScreen(blockingEnemy.X, blockedPlayer.X), "detour ghoul is outside the window");
+        Assert(!enemyDetourLayout.IsOnScreen(blockingEnemy.X, blockingEnemy.Y, blockedPlayer.X), "detour ghoul is outside the window");
         PutInSlot(blockedState, blockedPlayer, 0, "quick_step");
         engine.EndTurn(blockedState);
         Eq(blockedPlayer.X, 8, "hidden enemy does not block the path through column 8: x");
@@ -2044,7 +2046,7 @@ internal static class Program
         walkPlayer.X = 10;
         walkPlayer.Y = 2;
         walkState.Corpses.Add(new CorpseState { Id = walkState.NextCorpseId++, X = 8, Y = 1, Hp = 1, MaxHp = 1 });
-        Assert(!corpseDetourLayout.IsOnScreen(8, walkPlayer.X), "detour corpse is outside the window");
+        Assert(!corpseDetourLayout.IsOnScreen(8, 1, walkPlayer.X), "detour corpse is outside the window");
         PutInSlot(walkState, walkPlayer, 0, "quick_step");
         engine.EndTurn(walkState);
         Eq(walkPlayer.X, 8, "hidden corpse does not block the path through column 8: x");
@@ -2082,8 +2084,8 @@ internal static class Program
 
     private static void LevelCorpseWindow()
     {
-        var room = Hall("corpse_hall", RoomTypes.CombatInside, 24, 2);
-        room.Markers = new[] { "ghoul@23,2" };
+        var room = Hall("corpse_hall", RoomTypes.CombatInside, 40, 2);
+        room.Markers = new[] { "ghoul@39,2" };
         var layout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "corpse_hall")), room);
         Assert(layout.IsValid, "corpse hall is valid: " + string.Join(" ", layout.Errors));
 
@@ -2095,8 +2097,8 @@ internal static class Program
         ClearCards(e);
         p.X = 10;
         p.Y = 2;
-        Assert(!layout.IsOnScreen(8, p.X), "column 8 is behind the window at player column 10");
-        Assert(layout.IsOnScreen(11, p.X), "column 11 is inside the window at player column 10");
+        Assert(!layout.IsOnScreen(8, 2, p.X), "column 8 is behind the window at player column 10");
+        Assert(layout.IsOnScreen(11, 2, p.X), "column 11 is inside the window at player column 10");
         s.Corpses.Add(new CorpseState { Id = s.NextCorpseId++, X = 8, Y = 2, Hp = 1, MaxHp = 1 });
         PutInSlot(s, p, 0, "corpse_shatter");
         var events = new List<GameEvent>();
@@ -2115,7 +2117,7 @@ internal static class Program
         engine.EndTurn(s, events2);
         Eq(s.Corpses.Count, 1, "on-window corpse is destroyed and the off-window one stays");
         Assert(events2.Any(ev => ev.Key == "event.corpse_destroyed"), "on-window corpse has a destroy event");
-        Eq(e.X, 23, "the off-window enemy still does not move");
+        Eq(e.X, 39, "the off-window enemy still does not move");
     }
 
     private static void LevelEndCondition()
