@@ -35,6 +35,10 @@ public partial class RoomView : Node3D
     private static readonly Color CorpseIconColor = new(0.72f, 0.76f, 0.84f, 0.95f);
     private const float CameraPanRate = 7f;
 
+    // Orthographic camera tilted down at the row band. Its width is the level's view window.
+    private static readonly Vector3 CameraLookTarget = new(0f, 0.52f, -0.42f);
+    private static readonly Vector3 CameraOffset = new(0f, 7.6f, 5.95f);
+
     private Node3D? _dynamic;
     private Node3D? _levelRoot;
     private Node3D? _cameraRig;
@@ -95,12 +99,13 @@ public partial class RoomView : Node3D
         AddChild(_cameraRig);
         _camera = new Camera3D
         {
-            Fov = 40f,
-            Position = new Vector3(0f, 7.6f, 6.2f),
+            Projection = Camera3D.ProjectionType.Orthogonal,
+            KeepAspect = Camera3D.KeepAspectEnum.Width,
+            Position = CameraLookTarget + CameraOffset,
             Current = true
         };
         _cameraRig.AddChild(_camera);
-        _camera.LookAt(new Vector3(0f, 0f, 0.25f), Vector3.Up);
+        _camera.LookAt(CameraLookTarget, Vector3.Up);
 
         _dynamic = new Node3D { Name = "Dynamic" };
         AddChild(_dynamic);
@@ -120,12 +125,13 @@ public partial class RoomView : Node3D
 
         _layout = layout;
         _segmentScenes = scenes;
+        if (_camera != null) _camera.Size = layout.ViewWidth;
         _levelRoot = new Node3D { Name = "Level" };
         AddChild(_levelRoot);
         if (_dynamic != null) MoveChild(_levelRoot, _dynamic.GetIndex());
         BuildLevelVisuals();
 
-        _cameraTargetX = layout.VisibleLeft(layout.StartX) + (layout.ViewWidth - 1) / 2f;
+        _cameraTargetX = layout.CameraCenterX(layout.StartX);
         _snapCameraOnNextSync = true;
         if (_cameraRig != null) _cameraRig.Position = new Vector3(_cameraTargetX, 0f, 0f);
     }
@@ -356,7 +362,7 @@ public partial class RoomView : Node3D
         bool hasPlayer = player != null;
         if (player != null)
         {
-            _cameraTargetX = _layout.VisibleLeft(player.X) + (_layout.ViewWidth - 1) / 2f;
+            _cameraTargetX = _layout.CameraCenterX(player.X);
             if (_snapCameraOnNextSync && _cameraRig != null)
                 _cameraRig.Position = new Vector3(_cameraTargetX, 0f, 0f);
         }
@@ -506,7 +512,7 @@ public partial class RoomView : Node3D
         var to = CellPosition(x, y);
         var from = node.Root.Position;
         if (node.IsPlayer && _layout != null)
-            _cameraTargetX = _layout.VisibleLeft(x) + (_layout.ViewWidth - 1) / 2f;
+            _cameraTargetX = _layout.CameraCenterX(x);
         if (from.DistanceTo(to) < 0.001f) return;
 
         node.IsMoving = true;

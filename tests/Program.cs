@@ -1809,6 +1809,20 @@ internal static class Program
         Eq(LevelRules.VisibleLeft(87, 88, wide), 70, "wide window clamps to the last 18 columns");
         Assert(LevelRules.IsOnScreen(87, 87, 88, wide), "player at level end is in the wide window");
 
+        // The orthographic camera is ViewWidth cells wide around CameraCenterX, so its view matches IsOnScreen.
+        var wideLayout = new LevelLayout { Width = 88, ViewWidth = wide };
+        for (int playerX = 0; playerX < wideLayout.Width; playerX++)
+        {
+            float left = wideLayout.CameraCenterX(playerX) - wideLayout.ViewWidth / 2f;
+            float right = left + wideLayout.ViewWidth;
+            for (int x = 0; x < wideLayout.Width; x++)
+            {
+                bool inCamera = x + 0.5f > left && x - 0.5f < right;
+                Eq(inCamera, wideLayout.IsOnScreen(x, playerX), $"camera column {x} at player column {playerX} matches the window rule");
+            }
+        }
+        Assert(wideLayout.VisibleLeft(10) == 10 - 1 && wideLayout.CameraCenterX(10) - wide / 2f == 10 - 1.5f, "player at column 10 stays one and a half cells from the left edge of the wide view");
+
         var hall = Hall("gate_hall", RoomTypes.CombatInside, 14, 2);
         hall.Markers = new[] { "ghoul@2,2", "carrion_ghoul@10,2" };
         var layout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "gate_hall")), hall);

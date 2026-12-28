@@ -271,7 +271,7 @@ public static class LevelFiles
 
 public static class LevelRules
 {
-    /// <summary>Camera window width for the current 1280x412 camera at fov 40. The window starts one column behind the player and keeps the player fully framed.</summary>
+    /// <summary>Columns the orthographic camera shows at once. The window starts one column behind the player and keeps the player fully framed.</summary>
     public const int DefaultViewColumns = 18;
 
     /// <summary>Picks a segment of the given room type. The same seed and files always give the same pick.</summary>
@@ -360,6 +360,9 @@ public sealed class LevelLayout
     public int VisibleLeft(int playerX) => LevelRules.VisibleLeft(playerX, Width, ViewWidth);
 
     public bool IsOnScreen(int x, int playerX) => LevelRules.IsOnScreen(x, playerX, Width, ViewWidth);
+
+    /// <summary>World x of the camera centre. The orthographic camera is ViewWidth cells wide, so its view matches IsOnScreen exactly.</summary>
+    public float CameraCenterX(int playerX) => VisibleLeft(playerX) + (ViewWidth - 1) / 2f;
 }
 
 /// <summary>Turns a level file and its segment data into one placed grid. This is the single placement rule.</summary>
