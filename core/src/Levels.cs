@@ -340,23 +340,23 @@ public static class LevelRules
 /// </summary>
 public static class LevelCamera
 {
-    /// <summary>Vertical field of view in degrees, like main's test room.</summary>
-    public const float FovDegrees = 40f;
+    /// <summary>Vertical field of view in degrees. Narrower than main's 40 so 18 columns fit from main's camera angle.</summary>
+    public const float FovDegrees = 32f;
 
     /// <summary>Aspect of the room viewport in GameRoot (1280 x 412).</summary>
     public const float RoomAspect = 1280f / 412f;
 
-    /// <summary>Camera height above the floor.</summary>
-    public const float Height = 5.93f;
+    /// <summary>Camera height above the floor, like main's test room.</summary>
+    public const float Height = 7.6f;
 
-    /// <summary>Camera distance behind the look target along z.</summary>
-    public const float Back = 4.65f;
+    /// <summary>Camera distance behind the look target along z, like main's test room.</summary>
+    public const float Back = 5.95f;
 
-    /// <summary>Z of the look target on the band centre line.</summary>
+    /// <summary>Z of the look target on the band centre line, like main's test room.</summary>
     public const float LookTargetZ = 0.25f;
 
     /// <summary>Camera centre ahead of the player in columns, so the play row shows columns playerX-1..playerX+16.</summary>
-    public const float CentreAhead = 7.9f;
+    public const float CentreAhead = 7.05f;
 
     /// <summary>Height of the cell centre point that the on-screen test projects.</summary>
     public const float CellCentreHeight = 0.05f;

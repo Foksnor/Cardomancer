@@ -1893,7 +1893,7 @@ internal static class Program
         // Perspective makes the visible columns differ per row: far rows show more, near rows fewer.
         Assert(LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 27, 0, band) && !LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 27, 2, band),
             "a far row shows a column that the play row hides");
-        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 10, 5, band) && LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 10, 2, band),
+        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 9, 5, band) && LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 9, 2, band),
             "a near row hides a column that the play row shows");
         foreach (int px in new[] { 0, 10, 40, 87 })
         {
@@ -1907,7 +1907,7 @@ internal static class Program
                 }
             }
         }
-        Eq(LevelCamera.CentreX(10), 17.9f, "camera centre follows the player");
+        Eq(LevelCamera.CentreX(10), 17.05f, "camera centre follows the player");
 
         var hall = Hall("gate_hall", RoomTypes.CombatInside, 30, 2);
         hall.Markers = new[] { "ghoul@2,2", "carrion_ghoul@25,2" };
@@ -2010,20 +2010,20 @@ internal static class Program
         // A detour path to a visible target goes through the hidden column behind the player.
         var detourRows = new[]
         {
-            "EEEEEEEE..EEEEE",
-            "EEEEEEEE.##EEEE",
+            "EEEEEEE..EEEEEE",
+            "EEEEEEE.##EEEEE",
             "...............",
             "EEEEEEEEEEEEEEE",
             "EEEEEEEEEEEEEEE",
             "EEEEEEEEEEEEEEE"
         };
-        var enemyDetour = MakeSegment("enemy_detour_hall", RoomTypes.CombatInside, detourRows, new[] { 2 }, new[] { 2 }, "ghoul@9,0", "ghoul@8,1");
+        var enemyDetour = MakeSegment("enemy_detour_hall", RoomTypes.CombatInside, detourRows, new[] { 2 }, new[] { 2 }, "ghoul@8,0", "ghoul@7,1");
         var enemyDetourLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "enemy_detour_hall")), enemyDetour);
         Assert(enemyDetourLayout.IsValid, "enemy detour hall is valid: " + string.Join(" ", enemyDetourLayout.Errors));
         var blockedState = engine.NewLevelGame(enemyDetourLayout, 103);
         var blockedPlayer = PlayerOf(blockedState);
-        var targetEnemy = blockedState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 9);
-        var blockingEnemy = blockedState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 8);
+        var targetEnemy = blockedState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 8);
+        var blockingEnemy = blockedState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 7);
         ClearCards(blockedPlayer);
         ClearCards(targetEnemy);
         ClearCards(blockingEnemy);
@@ -2032,10 +2032,10 @@ internal static class Program
         Assert(!enemyDetourLayout.IsOnScreen(blockingEnemy.X, blockingEnemy.Y, blockedPlayer.X), "detour ghoul is outside the window");
         PutInSlot(blockedState, blockedPlayer, 0, "quick_step");
         engine.EndTurn(blockedState);
-        Eq(blockedPlayer.X, 8, "hidden enemy does not block the path through column 8: x");
-        Eq(blockedPlayer.Y, 2, "hidden enemy does not block the path through column 8: y");
+        Eq(blockedPlayer.X, 8, "hidden enemy does not block the path through column 7: x");
+        Eq(blockedPlayer.Y, 2, "hidden enemy does not block the path through column 7: y");
 
-        var corpseDetour = MakeSegment("corpse_detour_hall", RoomTypes.CombatInside, detourRows, new[] { 2 }, new[] { 2 }, "ghoul@9,0");
+        var corpseDetour = MakeSegment("corpse_detour_hall", RoomTypes.CombatInside, detourRows, new[] { 2 }, new[] { 2 }, "ghoul@8,0");
         var corpseDetourLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "corpse_detour_hall")), corpseDetour);
         Assert(corpseDetourLayout.IsValid, "corpse detour hall is valid: " + string.Join(" ", corpseDetourLayout.Errors));
         var walkState = engine.NewLevelGame(corpseDetourLayout, 104);
@@ -2045,12 +2045,12 @@ internal static class Program
         ClearCards(walkTarget);
         walkPlayer.X = 10;
         walkPlayer.Y = 2;
-        walkState.Corpses.Add(new CorpseState { Id = walkState.NextCorpseId++, X = 8, Y = 1, Hp = 1, MaxHp = 1 });
-        Assert(!corpseDetourLayout.IsOnScreen(8, 1, walkPlayer.X), "detour corpse is outside the window");
+        walkState.Corpses.Add(new CorpseState { Id = walkState.NextCorpseId++, X = 7, Y = 1, Hp = 1, MaxHp = 1 });
+        Assert(!corpseDetourLayout.IsOnScreen(7, 1, walkPlayer.X), "detour corpse is outside the window");
         PutInSlot(walkState, walkPlayer, 0, "quick_step");
         engine.EndTurn(walkState);
-        Eq(walkPlayer.X, 8, "hidden corpse does not block the path through column 8: x");
-        Eq(walkPlayer.Y, 2, "hidden corpse does not block the path through column 8: y");
+        Eq(walkPlayer.X, 8, "hidden corpse does not block the path through column 7: x");
+        Eq(walkPlayer.Y, 2, "hidden corpse does not block the path through column 7: y");
 
         // grave_knowledge skips a hidden corpse in range and takes a visible one.
         var knowledgeEngine = EngineWith(CardDef("grave_knowledge", TargetRule.NearestCorpse, 2, Step(StepType.CorpseXp, 4)));

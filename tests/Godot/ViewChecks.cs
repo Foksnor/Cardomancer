@@ -129,7 +129,7 @@ public partial class ViewChecks : Node
         var camera = room.FindChildren("*", "Camera3D", true, false).OfType<Camera3D>().Single();
         var rig = room.GetNode<Node3D>("CameraRig");
         Check(camera.Projection == Camera3D.ProjectionType.Perspective, "RoomView camera is perspective");
-        Check(Mathf.IsEqualApprox(camera.Fov, LevelCamera.FovDegrees), "RoomView camera uses the 40 degree field of view");
+        Check(Mathf.IsEqualApprox(camera.Fov, LevelCamera.FovDegrees), "RoomView camera uses the tuned field of view");
         Check(camera.KeepAspect == Camera3D.KeepAspectEnum.Height, "RoomView camera keeps the height aspect like main");
         Check(Mathf.IsEqualApprox(rig.Position.X, level.Layout.CameraCenterX(level.Layout.StartX)),
             "RoomView camera starts at the centre for the level start");
@@ -191,7 +191,7 @@ public partial class ViewChecks : Node
         Check(!room.IsCellOnScreen(8, 2, 10), "column 8 behind the player is hidden at the play row");
         Check(!room.IsCellOnScreen(27, 2, 10), "column 27 ahead is hidden at the play row");
         Check(room.IsCellOnScreen(27, 0, 10), "a far row shows column 27 while the play row hides it");
-        Check(!room.IsCellOnScreen(10, 5, 10), "a near row hides column 10 while the play row shows it");
+        Check(!room.IsCellOnScreen(9, 5, 10), "a near row hides column 9 while the play row shows it");
 
         // RoomView.IsCellOnScreen also works when the rig is still at another player column (mid-turn queries).
         player.X = 10;
