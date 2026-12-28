@@ -1025,8 +1025,7 @@ public partial class GameRoot : Control
 
             if (ev.Key == "event.act")
             {
-                var enemy = FindActorByName(enemyPhaseStart, Arg(ev, 0));
-                if (enemy != null) enemyId = enemy.Id;
+                enemyId = EnemyIdForAct(ev, enemyPhaseStart, _loc);
                 SyncBoard(display, animate: true);
                 await WaitSeconds(Anim.EventBeat * 0.5);
                 continue;
@@ -1399,6 +1398,19 @@ public partial class GameRoot : Control
         if (idx < 0) return;
         Color color = colorOverride ?? (type != null ? SlotView.EnhancementColor(type.Value) : GoldColor);
         _slotViews[idx].Pulse(color, Anim.SlotPulse, scaleAmount);
+    }
+
+    /// <summary>
+    /// The id of the enemy an event.act belongs to. The event carries the id as the second argument.
+    /// The display name is only a fallback, because several enemies can share one display name.
+    /// </summary>
+    internal static string EnemyIdForAct(GameEvent actEvent, GameState state, Loc loc)
+    {
+        string id = Arg(actEvent, 1);
+        if (!string.IsNullOrEmpty(id) && state.Actors.Any(a => a.Id == id)) return id;
+        string name = Arg(actEvent, 0);
+        if (string.IsNullOrEmpty(name)) return "";
+        return state.Actors.FirstOrDefault(a => loc.T(a.NameKey) == name)?.Id ?? "";
     }
 
     private ActorState? FindActorByName(GameState state, string localizedName)

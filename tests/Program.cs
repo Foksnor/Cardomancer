@@ -1932,6 +1932,7 @@ internal static class Program
         engine.EndTurn(s, events);
 
         Assert(events.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.ghoul.name")), "on-screen enemy acts");
+        Assert(events.Any(ev => ev.Key == "event.act" && ev.Args.Count > 1 && ev.Args[1] == near.Id), "act event carries the acting enemy id");
         Assert(!events.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "off-screen enemy emits no act event");
         Eq(near.X, 1, "on-screen ghoul moves toward the player");
         Eq(p.Hp, hpBefore - 2, "only the on-screen ghoul deals damage");
@@ -1959,9 +1960,25 @@ internal static class Program
         engine.EndTurn(s, secondEvents);
         Assert(secondEvents.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "far enemy acts when the camera reaches it");
         Assert(!secondEvents.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.ghoul.name")), "near enemy is skipped after it leaves the view");
+        Assert(secondEvents.Any(ev => ev.Key == "event.act" && ev.Args.Count > 1 && ev.Args[1] == far.Id), "act event carries the far enemy id");
         Eq(far.X, 24, "newly visible enemy moves toward the player");
         Eq(near.X, 1, "off-screen ghoul does not move");
         Eq(p.Hp, hpSecond - 2, "only the visible enemy deals damage");
+
+        // Several enemies can share one display name. Each act event still names its own actor id.
+        var sameNameHall = Hall("same_name_hall", RoomTypes.CombatInside, 30, 2);
+        sameNameHall.Markers = new[] { "ghoul@10,2", "ghoul@11,2" };
+        var sameNameLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "same_name_hall")), sameNameHall);
+        Assert(sameNameLayout.IsValid, "same-name hall is valid: " + string.Join(" ", sameNameLayout.Errors));
+        var sameNameState = engine.NewLevelGame(sameNameLayout, 77);
+        var sameNameEvents = new List<GameEvent>();
+        engine.EndTurn(sameNameState, sameNameEvents);
+        var ghoulName = _loc.T("actor.ghoul.name");
+        var actIds = sameNameEvents.Where(ev => ev.Key == "event.act" && ev.Args[0] == ghoulName)
+            .Select(ev => ev.Args.Count > 1 ? ev.Args[1] : "").ToList();
+        Eq(actIds.Count, 2, "both same-name ghouls act");
+        Eq(actIds.Distinct().Count(), 2, "same-name ghouls get different actor ids on their act events");
+        Assert(actIds.All(id => sameNameState.Actors.Any(a => a.Id == id && a.Kind == ActorKinds.Enemy)), "act ids name real enemy actors");
     }
 
     private static void HiddenActorsTakeNoPart()

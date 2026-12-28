@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using Cardomancer.Core;
 using Cardomancer.Game;
 using Godot;
@@ -211,9 +212,116 @@ public partial class ViewChecks : Node
         Check(shifted == 0, $"RoomView.IsCellOnScreen projects for the queried player column while the rig stands elsewhere ({shifted} mismatches)");
 
         CheckHealthBars(room);
+        await CheckEnemyMoveAnimation(room, level, data, loc);
 
         RemoveChild(container);
         container.Free();
+    }
+
+    private static string Arg(GameEvent ev, int index) => index >= 0 && index < ev.Args.Count ? ev.Args[index] : "";
+
+    /// <summary>
+    /// Runs one real turn end and plays every enemy move in the room. Same-name enemies must resolve to
+    /// their own actor id, and each visual must step between its old and new gameplay cells without jumping.
+    /// </summary>
+    private async Task CheckEnemyMoveAnimation(RoomView room, LoadedLevel level, GameData data, Loc loc)
+    {
+        var engine = new GameEngine(data, loc);
+        var state = engine.NewLevelGame(level.Layout, 77);
+        var frames = new List<(GameEvent Event, GameState After)>();
+        engine.EventObserver = (ev, st) => frames.Add((ev, SaveSerializer.Clone(st)));
+        engine.EndTurn(state);
+        engine.EventObserver = null;
+
+        int enemyPhase = frames.FindIndex(f => f.Event.Key == "event.enemy_phase");
+        Check(enemyPhase >= 0, "a turn end reaches the enemy phase");
+        if (enemyPhase < 0) return;
+        var enemyPhaseStart = frames[enemyPhase].After;
+
+        var blocks = new List<List<(GameEvent Event, GameState After)>>();
+        List<(GameEvent Event, GameState After)>? current = null;
+        foreach (var frame in frames.Skip(enemyPhase + 1))
+        {
+            if (frame.Event.Key == "event.win" || frame.Event.Key == "event.lost") break;
+            if (frame.Event.Key == "event.act")
+            {
+                current = new List<(GameEvent Event, GameState After)>();
+                blocks.Add(current);
+            }
+            current?.Add(frame);
+        }
+        Check(blocks.Count >= 2, $"the enemy phase has several enemy tracks ({blocks.Count})");
+        var ids = blocks.Select(b => GameRoot.EnemyIdForAct(b[0].Event, enemyPhaseStart, loc)).ToList();
+        Check(ids.All(id => !string.IsNullOrEmpty(id)), "every enemy track resolves to an enemy id");
+        Check(ids.Distinct().Count() == ids.Count, "same-name enemies resolve to different actor ids");
+        Check(ids.All(id => enemyPhaseStart.Actors.Any(a => a.Id == id && a.Kind == ActorKinds.Enemy)),
+            "every resolved id is an enemy actor");
+
+        room.Sync(enemyPhaseStart, data, loc, true);
+        var dynamic = room.GetNode<Node3D>("Dynamic");
+        var display = SaveSerializer.Clone(enemyPhaseStart);
+        int moves = 0, jumps = 0, offLine = 0, noStep = 0, wrongTarget = 0;
+
+        for (int b = 0; b < blocks.Count; b++)
+        {
+            string id = ids[b];
+            var dispActor = display.Actors.FirstOrDefault(a => a.Id == id);
+            if (dispActor == null) continue;
+            foreach (var frame in blocks[b])
+            {
+                if (frame.Event.Key != "event.move") continue;
+                if (!int.TryParse(Arg(frame.Event, 1), out int mx) || !int.TryParse(Arg(frame.Event, 2), out int my)) continue;
+                var afterActor = frame.After.Actors.FirstOrDefault(a => a.Id == id);
+                if (afterActor == null || afterActor.X != mx || afterActor.Y != my) { wrongTarget++; continue; }
+                if (dynamic.GetNodeOrNull<Node3D>(id) is not Node3D node) { wrongTarget++; continue; }
+                if (node.Position.DistanceTo(room.CellPosition(dispActor.X, dispActor.Y)) > 0.01f) wrongTarget++;
+
+                var from = node.Position;
+                var to = room.CellPosition(mx, my);
+                Task move = room.MoveActorAsync(id, mx, my, 0.2);
+                var samples = new List<Vector3> { from };
+                while (!move.IsCompleted)
+                {
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    samples.Add(node.Position);
+                    room.Sync(display, data, loc, true);
+                }
+                await move;
+
+                bool stepped = false;
+                float minX = Mathf.Min(from.X, to.X) - 0.02f, maxX = Mathf.Max(from.X, to.X) + 0.02f;
+                float minZ = Mathf.Min(from.Z, to.Z) - 0.02f, maxZ = Mathf.Max(from.Z, to.Z) + 0.02f;
+                foreach (var sample in samples)
+                {
+                    if (sample.DistanceTo(from) > 0.05f && sample.DistanceTo(to) > 0.05f) stepped = true;
+                    if (sample.X < minX || sample.X > maxX || sample.Z < minZ || sample.Z > maxZ) offLine++;
+                }
+                for (int i = 1; i < samples.Count; i++)
+                    if (samples[i].DistanceTo(samples[i - 1]) > 0.9f) jumps++;
+                if (!stepped) noStep++;
+
+                dispActor.X = mx;
+                dispActor.Y = my;
+                room.Sync(display, data, loc, true);
+                if (node.Position.DistanceTo(to) > 0.01f) wrongTarget++;
+                moves++;
+            }
+        }
+
+        Check(moves >= 2, $"enemies move during the turn end ({moves} moves)");
+        Check(jumps == 0, $"no enemy visual jumps a whole cell in one frame ({jumps} jumps)");
+        Check(offLine == 0, $"enemy visuals stay on the step between the old and new cell ({offLine} off-line samples)");
+        Check(noStep == 0, $"every enemy move shows an intermediate step ({noStep} without)");
+        Check(wrongTarget == 0, $"every enemy move starts on the old gameplay cell and ends on the new one ({wrongTarget} wrong)");
+
+        int finalMismatch = 0;
+        foreach (string id in ids)
+        {
+            var dispActor = display.Actors.FirstOrDefault(a => a.Id == id);
+            var finalActor = state.Actors.FirstOrDefault(a => a.Id == id);
+            if (dispActor == null || finalActor == null || dispActor.X != finalActor.X || dispActor.Y != finalActor.Y) finalMismatch++;
+        }
+        Check(finalMismatch == 0, $"enemy visuals track the gameplay cells at the end of the turn ({finalMismatch} mismatches)");
     }
 
     private void CheckHealthBars(RoomView room)

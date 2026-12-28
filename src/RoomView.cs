@@ -451,7 +451,7 @@ public partial class RoomView : Node3D
 
     private ActorNode CreateActorNode(ActorState actor, Loc loc, Vector3 position)
     {
-        var root = new Node3D { Position = position };
+        var root = new Node3D { Name = actor.Id, Position = position };
         var visual = new Node3D();
         root.AddChild(visual);
 
@@ -535,15 +535,27 @@ public partial class RoomView : Node3D
         if (!_actors.TryGetValue(actorId, out var node)) return;
         var to = CellPosition(x, y);
         var from = node.Root.Position;
-        if (node.IsPlayer && _layout != null && _cameraRig != null)
-            _cameraRig.Position = new Vector3(_layout.CameraCenterX(x), 0f, 0f);
         if (from.DistanceTo(to) < 0.001f) return;
+
+        // The camera pans with the player's step instead of jumping ahead of the token.
+        if (node.IsPlayer && _layout != null && _cameraRig != null)
+        {
+            float cameraTo = _layout.CameraCenterX(x);
+            if (Mathf.Abs(cameraTo - _cameraRig.Position.X) > 0.001f)
+            {
+                var cameraTween = _cameraRig.CreateTween();
+                cameraTween.TweenProperty(_cameraRig, "position", new Vector3(cameraTo, 0f, 0f), duration)
+                    .SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.InOut);
+            }
+        }
 
         node.IsMoving = true;
         var tween = node.Root.CreateTween();
         tween.TweenProperty(node.Root, "position", to, duration).SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.InOut);
         await ToSignal(tween, Tween.SignalName.Finished);
         if (GodotObject.IsInstanceValid(node.Root)) node.Root.Position = to;
+        if (node.IsPlayer && _layout != null && _cameraRig != null)
+            _cameraRig.Position = new Vector3(_layout.CameraCenterX(x), 0f, 0f);
         node.IsMoving = false;
     }
 

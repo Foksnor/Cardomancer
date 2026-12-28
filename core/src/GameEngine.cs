@@ -603,7 +603,7 @@ public sealed class GameEngine
     private void EnemyActivate(GameState s, ActorState enemy, List<GameEvent> events)
     {
         if (!enemy.Alive) return;
-        Emit(s, events, new GameEvent("event.act", Name(enemy)));
+        Emit(s, events, new GameEvent("event.act", Name(enemy), enemy.Id));
 
         // Fill empty slots from hand, left to right.
         for (int i = 0; i < enemy.Slots.Count; i++)
