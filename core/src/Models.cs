@@ -123,6 +123,7 @@ public sealed class GameState
     public int SaveVersion { get; set; } = SaveSerializer.CurrentVersion;
     public int Turn { get; set; }
     public string Phase { get; set; } = Phases.Player;
+    public string LevelId { get; set; } = "";
     public int GridWidth { get; set; }
     public int GridHeight { get; set; }
     public ulong RngState { get; set; }

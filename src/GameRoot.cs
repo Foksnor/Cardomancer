@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Cardomancer.Core;
@@ -490,11 +491,34 @@ public partial class GameRoot : Control
         HideTooltip();
     }
 
+    private bool TryLoadLevel(string levelPath, out LoadedLevel? level)
+    {
+        level = LevelCatalog.Load(levelPath, _data, out string error);
+        if (level != null) return true;
+        _startError.Text = _loc.T("ui.level_failed", error);
+        return false;
+    }
+
+    private void ShowLevelLoadFailure()
+    {
+        _state = null;
+        _engine.SetLayout(null);
+        LockInput(false);
+        ShowStartOverlay();
+    }
+
     private async void StartNewRun()
     {
         if (_inputLocked) return;
+        if (!TryLoadLevel(LevelCatalog.TestLevelPath, out var level) || level == null)
+        {
+            ShowLevelLoadFailure();
+            return;
+        }
+        _startError.Text = "";
         ulong seed = (ulong)System.DateTime.UtcNow.Ticks ^ ((ulong)(uint)System.Guid.NewGuid().GetHashCode() << 32);
-        var state = _engine.NewGame(seed);
+        var state = _engine.NewLevelGame(level.Layout, seed);
+        _room.SetLevel(level.Layout, level.Scenes);
         HideOverlays();
         ClearLiftImmediate();
         _state = state;
@@ -529,6 +553,12 @@ public partial class GameRoot : Control
         try
         {
             var loaded = SaveSerializer.LoadFromFile(_savePath);
+            if (string.IsNullOrWhiteSpace(loaded.LevelId))
+                throw new InvalidDataException("The save file has no level id.");
+            if (!TryLoadLevel(LevelCatalog.PathForLevel(loaded.LevelId), out var level) || level == null)
+                return;
+            _engine.SetLayout(level.Layout);
+            _room.SetLevel(level.Layout, level.Scenes);
             _engine.StartNextTurnIfNeeded(loaded);
             _state = loaded;
             LockInput(false);

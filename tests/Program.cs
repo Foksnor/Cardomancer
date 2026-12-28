@@ -48,6 +48,12 @@ internal static class Program
         Run("save version check and file roundtrip", SaveVersion);
         Run("preview turn uses a copy", PreviewTurn);
         Run("deck requirements", DeckRequirements);
+        Run("level segment and file format", LevelSegmentFormat);
+        Run("level placement, shift and filler", LevelPlacementRules);
+        Run("level markers and validation errors", LevelMarkerRules);
+        Run("level game setup and walkability", LevelGameSetupAndWalking);
+        Run("level camera and off-screen enemies", LevelCameraAndEnemyGating);
+        Run("level test flow placement", LevelTestFlowPlacement);
 
         Console.WriteLine();
         Console.WriteLine($"Tests passed: {_passed}, failed: {_failed}");
@@ -1320,7 +1326,7 @@ internal static class Program
         Eq(s.Phase, Phases.RoundComplete, "round complete before save");
         Eq(s.Turn, 1, "still turn 1 before next turn draw");
         string saved = SaveSerializer.Serialize(s);
-        Assert(saved.Contains("\"saveVersion\": 1"), "versioned JSON");
+        Assert(saved.Contains("\"saveVersion\": 2"), "versioned JSON");
         Assert(saved.Contains("\"rngState\""), "random state saved");
         Assert(saved.Contains("\"phase\": \"RoundComplete\""), "round boundary saved");
 
@@ -1357,8 +1363,8 @@ internal static class Program
             SaveSerializer.SaveToFile(s, path);
             var loaded = SaveSerializer.LoadFromFile(path);
             Eq(SaveSerializer.Serialize(loaded), SaveSerializer.Serialize(s), "file roundtrip");
-            Eq(loaded.SaveVersion, 1, "version 1");
-            string bad = File.ReadAllText(path).Replace("\"saveVersion\": 1", "\"saveVersion\": 999");
+            Eq(loaded.SaveVersion, 2, "version 2");
+            string bad = File.ReadAllText(path).Replace("\"saveVersion\": 2", "\"saveVersion\": 999");
             bool threw = false;
             try { SaveSerializer.Deserialize(bad); }
             catch (InvalidDataException) { threw = true; }
@@ -1398,6 +1404,513 @@ internal static class Program
         if (s.Phase == Phases.RoundComplete) engine.StartNextTurn(s, actualEvents);
         Eq(string.Join("\n", previewEvents.Select(Format)), string.Join("\n", actualEvents.Select(Format)), "preview events match actual events");
         Assert(SaveSerializer.Serialize(s) != before, "state changed after real turn");
+    }
+
+    // ------------------------------------------------------------------ level builder tests
+
+    private const int LevelBandHeight = 6;
+    private const int LevelViewWidth = 6;
+
+    private static SegmentDef MakeSegment(string id, string roomType, string[] rows, int[] entryRows, int[] exitRows, params string[] markers)
+    {
+        int band = rows.Length;
+        int width = rows[0].Length;
+        var columns = new string[width];
+        for (int x = 0; x < width; x++)
+        {
+            var tiles = new Tile[band];
+            for (int y = 0; y < band; y++) tiles[y] = TileFromChar(rows[y][x]);
+            columns[x] = SegmentGrid.FormatColumn(tiles);
+        }
+        return new SegmentDef
+        {
+            Id = id,
+            RoomType = roomType,
+            Theme = RoomTypes.ThemeFor(roomType),
+            EntryRows = entryRows,
+            ExitRows = exitRows,
+            Columns = columns,
+            Markers = markers
+        };
+    }
+
+    private static Tile TileFromChar(char c) => c switch
+    {
+        '#' => new Tile(TileKind.Wall, 0),
+        '.' => new Tile(TileKind.Floor, 0),
+        'E' => Tile.Empty,
+        _ when c >= '1' && c <= '9' => new Tile(TileKind.Floor, c - '0'),
+        _ => throw new ArgumentException($"Unknown test tile character '{c}'.")
+    };
+
+    /// <summary>A one-row floor strip. Other rows are empty.</summary>
+    private static SegmentDef Hall(string id, string roomType, int width, int floorRow)
+    {
+        var rows = new string[LevelBandHeight];
+        for (int y = 0; y < LevelBandHeight; y++)
+            rows[y] = y == floorRow ? new string('.', width) : new string('E', width);
+        return MakeSegment(id, roomType, rows, new[] { floorRow }, new[] { floorRow });
+    }
+
+    /// <summary>A room whose tiles fit rows 1..4, so its shift can be -1, 0 or 1.</summary>
+    private static SegmentDef ShiftableRoom(string id, string roomType, int width)
+    {
+        var rows = new string[LevelBandHeight];
+        rows[0] = new string('E', width);
+        rows[1] = new string('#', width);
+        rows[2] = new string('.', width);
+        rows[3] = "#" + new string('.', width - 2) + "#";
+        rows[4] = new string('#', width);
+        rows[5] = new string('E', width);
+        return MakeSegment(id, roomType, rows, new[] { 2 }, new[] { 2 });
+    }
+
+    private static LevelSlotDef Slot(string roomType, string segmentId, int shift = 0, int padding = 2, bool isFixed = true, long seed = 0) => new()
+    {
+        Type = roomType,
+        Segment = LevelFiles.SegmentPath(segmentId),
+        Fixed = isFixed,
+        Seed = seed,
+        Shift = shift,
+        Padding = padding
+    };
+
+    private static LevelDef LevelWith(params LevelSlotDef[] slots) => new() { Id = "test_level", Slots = slots.ToList() };
+
+    private static LevelLayout BuildLayout(LevelDef level, params SegmentDef[] segmentDefs)
+    {
+        var segments = segmentDefs.ToDictionary(s => LevelFiles.SegmentPath(s.Id), s => s);
+        return LevelLayoutBuilder.Build(level, segments, LevelBandHeight, LevelViewWidth, _baseData.CardsFile.EnemyTemplates.Keys);
+    }
+
+    private static void LevelSegmentFormat()
+    {
+        Assert(SegmentGrid.TryParseTile("F0", out var floor) && floor.IsFloor && floor.Height == 0, "F0 is plain floor");
+        Assert(SegmentGrid.TryParseTile("F2", out var raised) && raised.IsFloor && raised.Height == 2, "F2 is raised floor");
+        Assert(SegmentGrid.TryParseTile("F12", out var tall) && tall.Height == 12, "height can be more than one digit");
+        Assert(SegmentGrid.TryParseTile("W3", out var wall) && wall.IsWall && wall.Height == 3, "W3 is a raised wall");
+        Assert(SegmentGrid.TryParseTile("E0", out var empty) && empty.IsEmpty, "E0 is empty");
+        foreach (string bad in new[] { "", "X0", "F", "F-1", "F1a", "F 1" })
+            Assert(!SegmentGrid.TryParseTile(bad, out _), $"bad tile token '{bad}' must fail");
+        Eq(SegmentGrid.FormatTile(raised), "F2", "tile format");
+        Eq(SegmentGrid.FormatTile(wall), "W3", "wall format");
+        Eq(SegmentGrid.FormatTile(Tile.Empty), "E0", "empty format");
+
+        Assert(SegmentGrid.TryParseColumn("E0 W0 F0 F2 W0 E0", LevelBandHeight, out var column, out _), "parse column");
+        Eq(column[2].IsFloor, true, "column row 2");
+        Eq(column[3].Height, 2, "column row 3 height");
+        Assert(!SegmentGrid.TryParseColumn("F0 F0", LevelBandHeight, out _, out var columnError) && columnError!.Contains("6"), "short column rejected");
+        Assert(!SegmentGrid.TryParseColumn("F0 F0 F0 F0 F0 Q0", LevelBandHeight, out _, out _), "bad token in column rejected");
+
+        Assert(SegmentGrid.TryParseMarker("ghoul@3,2", out var marker, out _), "parse marker");
+        Eq(marker.Kind, "ghoul", "marker kind");
+        Eq(marker.X, 3, "marker x");
+        Eq(marker.Y, 2, "marker y");
+        Eq(SegmentGrid.FormatMarker(marker), "ghoul@3,2", "marker format roundtrip");
+        Assert(SegmentGrid.TryParseMarker("carrion_ghoul@0,5", out var other, out _) && other.Kind == "carrion_ghoul", "enemy marker name accepts any template-style name");
+        foreach (string bad in new[] { "ghoul", "@1,2", "Ghoul@1,2", "ghoul@1", "ghoul@-1,2" })
+            Assert(!SegmentGrid.TryParseMarker(bad, out _, out _), $"bad marker '{bad}' must fail");
+
+        var room = SegmentDef.CreateRoom("sample_room", RoomTypes.TransitionOutIn, 8, LevelBandHeight);
+        Eq(room.Width, 8, "default room width");
+        Eq(room.Theme, LevelThemes.Transition, "room type sets theme");
+        Eq(string.Join(",", room.EntryRows), "2", "default entry row");
+        Eq(string.Join(",", room.ExitRows), "2", "default exit row");
+        Assert(room.Columns.All(c => c.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length == LevelBandHeight), "each room column has 6 tokens");
+        Assert(SegmentGrid.TryParseColumn(room.Columns[0], LevelBandHeight, out var firstColumn, out _) && firstColumn[2].IsFloor, "entry cell is floor");
+        Assert(SegmentGrid.TryParseColumn(room.Columns[^1], LevelBandHeight, out var lastColumn, out _) && lastColumn[2].IsFloor, "exit cell is floor");
+        Eq(RoomTypes.ThemeFor(RoomTypes.CombatOutside), LevelThemes.Outside, "outside theme");
+        Eq(RoomTypes.ThemeFor(RoomTypes.TransitionInOut), LevelThemes.Transition, "transition theme");
+        Assert(RoomTypes.InsideOnLeft(RoomTypes.TransitionInOut) && !RoomTypes.InsideOnLeft(RoomTypes.TransitionOutIn), "transition direction");
+
+        string json = "{\"id\":\"sample\",\"slots\":[" +
+            "{\"type\":\"combat_inside\",\"segment\":\"res://segments/a.tscn\",\"fixed\":false,\"seed\":42,\"shift\":1}," +
+            "{\"type\":\"treasure\",\"segment\":\"res://segments/t.tscn\",\"fixed\":true,\"seed\":7,\"shift\":-1,\"padding\":0}]}";
+        var level = LevelFiles.Parse(json);
+        Eq(level.Id, "sample", "level id");
+        Eq(level.Slots.Count, 2, "slot count");
+        Eq(level.Slots[0].Padding, 2, "padding defaults to 2");
+        Eq(level.Slots[0].Fixed, false, "random slot");
+        Eq(level.Slots[0].Seed, 42, "seed saved");
+        Eq(level.Slots[0].Shift, 1, "shift saved");
+        Eq(level.Slots[1].Padding, 0, "explicit padding");
+        Eq(level.Slots[1].Fixed, true, "fixed slot");
+        Eq(level.Slots[1].Shift, -1, "negative shift saved");
+        string saved = LevelFiles.Serialize(level);
+        var roundTrip = LevelFiles.Parse(saved);
+        Eq(roundTrip.Slots[0].Segment, "res://segments/a.tscn", "segment path roundtrip");
+        Eq(roundTrip.Slots[1].Padding, 0, "padding roundtrip");
+        Eq(roundTrip.Slots[0].Seed, 42, "seed roundtrip");
+        Assert(saved.Contains("\"padding\": 2"), "padding is written");
+        Eq(LevelFiles.SegmentPath("abc"), "res://segments/abc.tscn", "segment path helper");
+        Eq(LevelFiles.SegmentId("res://segments/abc.tscn"), "abc", "segment id helper");
+
+        var map = new Dictionary<string, SegmentDef>
+        {
+            [LevelFiles.SegmentPath("inside_a")] = SegmentDef.CreateRoom("inside_a", RoomTypes.CombatInside),
+            [LevelFiles.SegmentPath("inside_b")] = SegmentDef.CreateRoom("inside_b", RoomTypes.CombatInside),
+            [LevelFiles.SegmentPath("outside_a")] = SegmentDef.CreateRoom("outside_a", RoomTypes.CombatOutside)
+        };
+        Eq(LevelRules.PickSegment(RoomTypes.CombatInside, 0, map), LevelFiles.SegmentPath("inside_a"), "seed 0 picks first");
+        Eq(LevelRules.PickSegment(RoomTypes.CombatInside, 1, map), LevelFiles.SegmentPath("inside_b"), "seed 1 picks second");
+        Eq(LevelRules.PickSegment(RoomTypes.CombatInside, 2, map), LevelFiles.SegmentPath("inside_a"), "seed wraps");
+        Eq(LevelRules.PickSegment(RoomTypes.CombatInside, -1, map), LevelFiles.SegmentPath("inside_b"), "negative seed wraps");
+        Eq(LevelRules.PickSegment(RoomTypes.CombatInside, 1, map), LevelRules.PickSegment(RoomTypes.CombatInside, 1, map), "same seed gives same pick");
+        Eq(LevelRules.PickSegment(RoomTypes.Boss, 1, map), null, "no segment of type gives null");
+    }
+
+    private static void LevelPlacementRules()
+    {
+        var fullRoom = SegmentDef.CreateRoom("full_room", RoomTypes.CombatInside, 6);
+        var roomBadShift = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "full_room", shift: 1)), fullRoom);
+        Assert(!roomBadShift.IsValid, "a full-height room cannot shift");
+        Assert(roomBadShift.Errors.Any(e => e.Contains("out of visible rows") && e.Contains("Allowed shift: 0 to 0")), "shift error names the allowed range");
+
+        var shiftable = ShiftableRoom("shiftable", RoomTypes.CombatInside, 6);
+        var shifted = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "shiftable", shift: 1)), shiftable);
+        Assert(shifted.IsValid, "a room in rows 1..4 can shift down by 1: " + string.Join(" ", shifted.Errors));
+        Assert(shifted.TileAt(0, 3).IsFloor, "shifted entry floor is on level row 3");
+        Assert(shifted.TileAt(0, 2).IsWall, "local wall row 1 moves to level row 2");
+        Assert(shifted.Markers.Count == 0 && shifted.Fillers.Count == 0, "one shifted segment has no filler");
+        var tooFar = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "shiftable", shift: 2)), shiftable);
+        Assert(!tooFar.IsValid && tooFar.Errors.Any(e => e.Contains("Allowed shift: -1 to 1")), "shift 2 is refused");
+
+        // Direct seam: exit row and shifted entry row meet, so filler is skipped even with padding 5.
+        var seamA = Hall("seam_a", RoomTypes.CombatInside, 4, 2);
+        var seamB = Hall("seam_b", RoomTypes.CombatInside, 4, 2);
+        var direct = BuildLayout(LevelWith(
+            Slot(RoomTypes.CombatInside, "seam_a", padding: 5),
+            Slot(RoomTypes.CombatInside, "seam_b", padding: 5)), seamA, seamB);
+        Assert(direct.IsValid, "direct seam is valid: " + string.Join(" ", direct.Errors));
+        Eq(direct.Fillers.Count, 0, "filler skipped when a seam row exists");
+        Eq(direct.Segments[1].StartX, 4, "next segment sits beside the exit column");
+        Eq(direct.Width, 8, "level width with no filler");
+
+        // L-shaped filler: exit row 2, entry row 4, padding 3.
+        var gapA = Hall("gap_a", RoomTypes.CombatInside, 4, 2);
+        var gapB = Hall("gap_b", RoomTypes.CombatInside, 4, 4);
+        var bridged = BuildLayout(LevelWith(
+            Slot(RoomTypes.CombatInside, "gap_a"),
+            Slot(RoomTypes.CombatInside, "gap_b", padding: 3)), gapA, gapB);
+        Assert(bridged.IsValid, "filler bridge is valid: " + string.Join(" ", bridged.Errors));
+        Eq(bridged.Fillers.Count, 1, "one filler strip");
+        var filler = bridged.Fillers[0];
+        Eq(filler.BeforeSlotIndex, 1, "filler is before slot 2");
+        Eq(filler.StartX, 4, "filler starts after the exit column");
+        Eq(filler.Width, 3, "filler width is the padding");
+        Eq(filler.ExitRow, 2, "filler exit row");
+        Eq(filler.EntryRow, 4, "filler entry row");
+        Eq(bridged.Segments[1].StartX, 7, "next segment starts after the filler");
+        Eq(bridged.Width, 11, "level width includes filler");
+        for (int row = 2; row <= 4; row++)
+            Assert(bridged.TileAt(4, row).IsFloor, $"first filler column is floor from exit row to entry row (row {row})");
+        Assert(!bridged.TileAt(4, 1).IsFloor && !bridged.TileAt(4, 5).IsFloor, "first filler column stops at the two seam rows");
+        foreach (int x in new[] { 5, 6 })
+        {
+            Assert(bridged.TileAt(x, 4).IsFloor, $"filler column {x} is floor on the entry row");
+            Assert(!bridged.TileAt(x, 2).IsFloor && !bridged.TileAt(x, 3).IsFloor, $"filler column {x} has no extra floor");
+        }
+        Assert(bridged.TileAt(7, 4).IsFloor, "next entry cell is floor");
+
+        // The bridged path is connected from exit cell to entry cell.
+        var walked = new HashSet<(int x, int y)> { (3, 2) };
+        var queue = new Queue<(int x, int y)>();
+        queue.Enqueue((3, 2));
+        bool reached = false;
+        while (queue.Count > 0)
+        {
+            var (x, y) = queue.Dequeue();
+            if (x == 7 && y == 4) { reached = true; break; }
+            foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+            {
+                int nx = x + dx;
+                int ny = y + dy;
+                if (nx < 4 || nx > 7 || ny < 2 || ny > 4) continue;
+                if (!bridged.IsFloor(nx, ny) || !walked.Add((nx, ny))) continue;
+                queue.Enqueue((nx, ny));
+            }
+        }
+        Assert(reached, "filler L corridor connects the exit cell to the entry cell");
+
+        var noPadding = BuildLayout(LevelWith(
+            Slot(RoomTypes.CombatInside, "gap_a", padding: 0),
+            Slot(RoomTypes.CombatInside, "gap_b", padding: 0)), gapA, gapB);
+        Assert(!noPadding.IsValid, "no seam row with padding 0 is invalid");
+        Assert(noPadding.Errors.Any(e => e.Contains("no seam row") && e.Contains("padding")), "padding 0 error tells the author what to change");
+        Eq(noPadding.Fillers.Count, 0, "no filler is added when padding is 0");
+    }
+
+    private static void LevelMarkerRules()
+    {
+        var unknownRoom = SegmentDef.CreateRoom("m_unknown", RoomTypes.CombatInside, 6);
+        unknownRoom.Markers = new[] { "archer@3,2" };
+        var unknownLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "m_unknown")), unknownRoom);
+        Assert(!unknownLayout.IsValid, "unknown enemy marker must fail");
+        Assert(unknownLayout.Errors.Any(e => e.Contains("no enemy template") && e.Contains("archer")), "unknown template error names the marker");
+
+        var chestRoom = SegmentDef.CreateRoom("m_chest", RoomTypes.CombatInside, 6);
+        chestRoom.Markers = new[] { "chest@3,2" };
+        var chestLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "m_chest")), chestRoom);
+        Assert(chestLayout.IsValid, "chest marker needs no enemy template: " + string.Join(" ", chestLayout.Errors));
+        Eq(chestLayout.Markers.Count, 1, "chest marker is in the layout");
+        Eq(chestLayout.Markers[0].Kind, MarkerKinds.Chest, "chest marker kind");
+        Eq(chestLayout.Markers[0].X, 3, "chest marker level x");
+
+        var offFloor = SegmentDef.CreateRoom("m_off_floor", RoomTypes.CombatInside, 6);
+        offFloor.Markers = new[] { "ghoul@0,0" };
+        var offFloorLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "m_off_floor")), offFloor);
+        Assert(!offFloorLayout.IsValid && offFloorLayout.Errors.Any(e => e.Contains("not on a floor cell")), "marker on a wall is refused");
+
+        var duplicate = SegmentDef.CreateRoom("m_duplicate", RoomTypes.CombatInside, 6);
+        duplicate.Markers = new[] { "ghoul@3,2", "ghoul@3,2" };
+        var duplicateLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "m_duplicate")), duplicate);
+        Assert(!duplicateLayout.IsValid && duplicateLayout.Errors.Any(e => e.Contains("more than one marker")), "two markers on one cell are refused");
+
+        var startMarker = SegmentDef.CreateRoom("m_start", RoomTypes.CombatInside, 6);
+        startMarker.Markers = new[] { "ghoul@0,2" };
+        var startLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "m_start")), startMarker);
+        Assert(!startLayout.IsValid && startLayout.Errors.Any(e => e.Contains("start cell has a marker")), "marker on the player start is refused");
+
+        var noPath = MakeSegment("m_no_path", RoomTypes.CombatInside, new[]
+        {
+            "###",
+            "###",
+            ".#.",
+            "###",
+            "###",
+            "###"
+        }, new[] { 2 }, new[] { 2 });
+        var noPathLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "m_no_path")), noPath);
+        Assert(!noPathLayout.IsValid && noPathLayout.Errors.Any(e => e.Contains("no floor path")), "segment without an entry-to-exit path is refused");
+    }
+
+    private static void LevelGameSetupAndWalking()
+    {
+        var engine = Engine;
+        var hall = Hall("game_hall", RoomTypes.CombatInside, 8, 2);
+        hall.Markers = new[] { "ghoul@2,2", "chest@4,2", "ghoul@6,2" };
+        var layout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "game_hall")), hall);
+        Assert(layout.IsValid, "game hall layout is valid: " + string.Join(" ", layout.Errors));
+
+        var s = engine.NewLevelGame(layout, 777);
+        var p = PlayerOf(s);
+        Eq(s.LevelId, "test_level", "level id on state");
+        Eq(s.GridWidth, 8, "state grid width is the level width");
+        Eq(s.GridHeight, 6, "state grid height is the band");
+        Eq(p.X, layout.StartX, "player starts at layout start x");
+        Eq(p.Y, layout.StartY, "player starts at layout start y");
+        var enemies = s.Actors.Where(a => a.Kind == ActorKinds.Enemy).ToList();
+        Eq(enemies.Count, 2, "chest marker is not an actor");
+        Assert(enemies.All(e => !(e.X == 4 && e.Y == 2)), "no actor is on the chest cell");
+        Assert(enemies.Any(e => e.X == 2 && e.Y == 2) && enemies.Any(e => e.X == 6 && e.Y == 2), "enemy markers spawn at their cells");
+        Eq(enemies.Select(e => e.Id).Distinct().Count(), enemies.Count, "spawned enemy ids are unique");
+
+        string saved = SaveSerializer.Serialize(s);
+        var loaded = SaveSerializer.Deserialize(saved);
+        Eq(loaded.LevelId, "test_level", "level id survives save and load");
+        var resumeEngine = Engine;
+        resumeEngine.SetLayout(layout);
+        if (loaded.Phase == Phases.RoundComplete) resumeEngine.StartNextTurn(loaded);
+        Eq(PlayerOf(loaded).X, p.X, "resumed player position");
+        Eq(loaded.Actors.Count(a => a.Kind == ActorKinds.Enemy), 2, "resumed enemies");
+
+        var badRoom = SegmentDef.CreateRoom("bad_marker", RoomTypes.CombatInside, 6);
+        badRoom.Markers = new[] { "archer@3,2" };
+        var badLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "bad_marker")), badRoom);
+        bool threw = false;
+        try { engine.NewLevelGame(badLayout, 1); }
+        catch (InvalidDataException ex)
+        {
+            threw = ex.Message.Contains("archer") && ex.Message.Contains("no enemy template");
+        }
+        Assert(threw, "NewLevelGame refuses an unknown enemy marker with a clear error");
+
+        // Walkability: empty and wall cells block, floor allows. The enemy stays off-screen for these turns.
+        var stepRows = new[]
+        {
+            "EEEEEEEE",
+            "EEEEEEEE",
+            "........",
+            "########",
+            "EEEEEEEE",
+            "EEEEEEEE"
+        };
+        var stepRoom = MakeSegment("step_hall", RoomTypes.CombatInside, stepRows, new[] { 2 }, new[] { 2 }, "ghoul@7,2");
+        var stepLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "step_hall")), stepRoom);
+        Assert(stepLayout.IsValid, "step hall is valid: " + string.Join(" ", stepLayout.Errors));
+        var walkEngine = Engine;
+        var walk = walkEngine.NewLevelGame(stepLayout, 55);
+        var wp = PlayerOf(walk);
+        var we = EnemyOf(walk);
+        EquipOnly(walk, wp, "move_left", out _);
+        walkEngine.EndTurn(walk);
+        Eq(wp.X, 0, "empty cell blocks left: x");
+        Eq(wp.Y, 2, "empty cell blocks left: y");
+        walkEngine.StartNextTurn(walk);
+        EquipOnly(walk, wp, "move_right", out _);
+        walkEngine.EndTurn(walk);
+        Eq(wp.X, 0, "wall blocks right: x");
+        Eq(wp.Y, 2, "wall blocks right: y");
+        Assert(we.X == 7, "off-screen enemy did not move during the walk checks");
+        walkEngine.StartNextTurn(walk);
+        EquipOnly(walk, wp, "move_forward", out _);
+        walkEngine.EndTurn(walk);
+        Eq(wp.X, 1, "floor allows forward");
+        Eq(wp.Y, 2, "forward keeps the row");
+
+        // Walk across a seam between two hall segments with Forward.
+        var seamOne = Hall("walk_one", RoomTypes.CombatInside, 4, 2);
+        var seamTwo = Hall("walk_two", RoomTypes.CombatInside, 5, 2);
+        seamTwo.Markers = new[] { "ghoul@4,2" };
+        var seamLayout = BuildLayout(LevelWith(
+            Slot(RoomTypes.CombatInside, "walk_one"),
+            Slot(RoomTypes.CombatInside, "walk_two")), seamOne, seamTwo);
+        Assert(seamLayout.IsValid, "seam walk layout is valid: " + string.Join(" ", seamLayout.Errors));
+        Eq(seamLayout.Segments[1].StartX, 4, "second segment starts at column 4");
+        var seamEngine = Engine;
+        var seamState = seamEngine.NewLevelGame(seamLayout, 91);
+        var sp = PlayerOf(seamState);
+        for (int turn = 0; turn < 4; turn++)
+        {
+            EquipOnly(seamState, sp, "move_forward", out _);
+            seamEngine.EndTurn(seamState);
+            Assert(seamState.Phase != Phases.Won, "clearing early rooms does not win the level");
+            if (seamState.Phase == Phases.RoundComplete) seamEngine.StartNextTurn(seamState);
+        }
+        Eq(sp.X, 4, "four forward moves cross the seam into segment 2");
+        Eq(sp.Y, 2, "walking forward keeps row 2");
+        Assert(seamState.Actors.Any(a => a.Kind == ActorKinds.Enemy && a.Alive), "enemy in the next room stays alive");
+    }
+
+    /// <summary>Clears a player's cards and puts one card in slot 0, so a turn does exactly one known action.</summary>
+    private static void EquipOnly(GameState state, ActorState player, string cardId, out CardInstance card)
+    {
+        ClearCards(player);
+        card = PutInSlot(state, player, 0, cardId);
+    }
+
+    private static void LevelCameraAndEnemyGating()
+    {
+        var levelWidth = 14;
+        Eq(LevelRules.VisibleLeft(0, levelWidth, 6), 0, "camera starts at column 0");
+        Eq(LevelRules.VisibleLeft(1, levelWidth, 6), 0, "player one step forward still fits in the first window");
+        Eq(LevelRules.VisibleLeft(2, levelWidth, 6), 1, "camera follows after the first step");
+        Eq(LevelRules.VisibleLeft(8, levelWidth, 6), 7, "camera shows 7..12 at column 8");
+        Eq(LevelRules.VisibleLeft(13, levelWidth, 6), 8, "camera clamps at the level end");
+        Eq(LevelRules.VisibleLeft(3, 4, 6), 0, "short level keeps the window at 0");
+        Assert(LevelRules.IsOnScreen(5, 0, levelWidth, 6), "column 5 is in the first window");
+        Assert(!LevelRules.IsOnScreen(6, 0, levelWidth, 6), "column 6 is outside the first window");
+        Assert(LevelRules.IsOnScreen(12, 8, levelWidth, 6) && !LevelRules.IsOnScreen(13, 8, levelWidth, 6), "window at column 8 is 7..12");
+        Assert(new LevelLayout { Width = levelWidth, ViewWidth = 6 }.VisibleLeft(8) == 7, "layout camera window uses the same rule");
+
+        int wide = LevelRules.DefaultViewColumns;
+        Eq(LevelRules.VisibleLeft(0, 88, wide), 0, "wide camera window starts at column 0");
+        Assert(LevelRules.IsOnScreen(17, 0, 88, wide) && !LevelRules.IsOnScreen(18, 0, 88, wide), "wide window at start is 0..17");
+        Eq(LevelRules.VisibleLeft(87, 88, wide), 70, "wide window clamps to the last 18 columns");
+        Assert(LevelRules.IsOnScreen(87, 87, 88, wide), "player at level end is in the wide window");
+
+        var hall = Hall("gate_hall", RoomTypes.CombatInside, 14, 2);
+        hall.Markers = new[] { "ghoul@2,2", "carrion_ghoul@10,2" };
+        var layout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "gate_hall")), hall);
+        Assert(layout.IsValid, "gate hall is valid: " + string.Join(" ", layout.Errors));
+
+        var engine = Engine;
+        var s = engine.NewLevelGame(layout, 2026);
+        var p = PlayerOf(s);
+        var near = s.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 2);
+        var far = s.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 10);
+        ClearCards(p);
+        ClearCards(near);
+        ClearCards(far);
+        PutInSlot(s, near, 0, "claw");
+        PutInSlot(s, far, 0, "claw");
+        int hpBefore = p.Hp;
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+
+        Assert(events.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.ghoul.name")), "on-screen enemy acts");
+        Assert(!events.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "off-screen enemy emits no act event");
+        Eq(near.X, 1, "on-screen ghoul moves toward the player");
+        Eq(p.Hp, hpBefore - 2, "only the on-screen ghoul deals damage");
+        Eq(far.X, 10, "off-screen enemy does not move");
+        Assert(!events.Any(ev => ev.Key == "event.move" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "off-screen enemy has no move event");
+
+        // Move the player forward so now only the far enemy is on-screen.
+        engine.StartNextTurn(s);
+        p.X = 8;
+        p.Y = 2;
+        near.X = 1;
+        far.X = 10;
+        ClearCards(p);
+        ClearCards(near);
+        ClearCards(far);
+        PutInSlot(s, far, 0, "claw");
+        string before = SaveSerializer.Serialize(s);
+        int hpSecond = p.Hp;
+        var preview = engine.PreviewTurn(s);
+        Eq(SaveSerializer.Serialize(s), before, "preview does not change the real state");
+        Assert(preview.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "preview shows the newly visible enemy acting");
+        Assert(!preview.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.ghoul.name")), "preview skips the now off-screen enemy");
+
+        var secondEvents = new List<GameEvent>();
+        engine.EndTurn(s, secondEvents);
+        Assert(secondEvents.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.carrion_ghoul.name")), "far enemy acts when the camera reaches it");
+        Assert(!secondEvents.Any(ev => ev.Key == "event.act" && ev.Args[0] == _loc.T("actor.ghoul.name")), "near enemy is skipped after it leaves the view");
+        Eq(far.X, 9, "newly visible enemy moves toward the player");
+        Eq(near.X, 1, "off-screen ghoul does not move");
+        Eq(p.Hp, hpSecond - 2, "only the visible enemy deals damage");
+    }
+
+    private static void LevelTestFlowPlacement()
+    {
+        var insideA = SegmentDef.CreateRoom("combat_inside_a", RoomTypes.CombatInside, 6);
+        var insideB = SegmentDef.CreateRoom("combat_inside_b", RoomTypes.CombatInside, 7);
+        var insideC = ShiftableRoom("combat_inside_c", RoomTypes.CombatInside, 6);
+        var treasure = SegmentDef.CreateRoom("treasure_a", RoomTypes.Treasure, 6);
+        treasure.Markers = new[] { "chest@3,2" };
+        var intoOutside = SegmentDef.CreateRoom("transition_in_out", RoomTypes.TransitionInOut, 6);
+        var outsideA = SegmentDef.CreateRoom("combat_outside_a", RoomTypes.CombatOutside, 6);
+        var outsideB = SegmentDef.CreateRoom("combat_outside_b", RoomTypes.CombatOutside, 7);
+        var intoInside = SegmentDef.CreateRoom("transition_out_in", RoomTypes.TransitionOutIn, 6);
+        var boss = SegmentDef.CreateRoom("boss_a", RoomTypes.Boss, 8);
+        boss.Markers = new[] { "ghoul@5,2" };
+        var segments = new[] { insideA, insideB, insideC, treasure, intoOutside, outsideA, outsideB, intoInside, boss };
+        var map = segments.ToDictionary(s => LevelFiles.SegmentPath(s.Id), s => s);
+
+        var level = LevelWith(
+            Slot(RoomTypes.CombatInside, LevelFiles.SegmentId(LevelRules.PickSegment(RoomTypes.CombatInside, 0, map)!), padding: 2, isFixed: false, seed: 0),
+            Slot(RoomTypes.CombatInside, LevelFiles.SegmentId(LevelRules.PickSegment(RoomTypes.CombatInside, 1, map)!), padding: 2, isFixed: false, seed: 1),
+            Slot(RoomTypes.CombatInside, LevelFiles.SegmentId(LevelRules.PickSegment(RoomTypes.CombatInside, 2, map)!), shift: 1, padding: 2, isFixed: false, seed: 2),
+            Slot(RoomTypes.Treasure, "treasure_a", padding: 2),
+            Slot(RoomTypes.TransitionInOut, "transition_in_out", padding: 2),
+            Slot(RoomTypes.CombatOutside, LevelFiles.SegmentId(LevelRules.PickSegment(RoomTypes.CombatOutside, 0, map)!), padding: 2, isFixed: false, seed: 0),
+            Slot(RoomTypes.CombatOutside, LevelFiles.SegmentId(LevelRules.PickSegment(RoomTypes.CombatOutside, 1, map)!), padding: 2, isFixed: false, seed: 1),
+            Slot(RoomTypes.TransitionOutIn, "transition_out_in", padding: 2),
+            Slot(RoomTypes.Boss, "boss_a", padding: 2));
+
+        Eq(level.Slots.Count, 9, "test flow has 9 slots");
+        Eq(level.Slots[2].Segment, LevelFiles.SegmentPath("combat_inside_c"), "seed 2 picks the shiftable combat segment");
+        var layout = BuildLayout(level, segments);
+        Assert(layout.IsValid, "test flow layout is valid: " + string.Join(" ", layout.Errors));
+        Eq(layout.Segments.Count, 9, "all 9 slots are placed");
+        Eq(layout.Segments.Select(x => x.Def.RoomType).Aggregate((a, b) => a + "," + b),
+            string.Join(",", RoomTypes.CombatInside, RoomTypes.CombatInside, RoomTypes.CombatInside, RoomTypes.Treasure, RoomTypes.TransitionInOut, RoomTypes.CombatOutside, RoomTypes.CombatOutside, RoomTypes.TransitionOutIn, RoomTypes.Boss),
+            "room type order matches the agreed flow");
+        Eq(layout.Fillers.Count, 2, "two filler gaps in the test flow around the shifted room");
+        var intoTreasure = layout.Fillers.Single(f => f.BeforeSlotIndex == 3);
+        Eq(intoTreasure.StartX, 21, "filler into the treasure room starts after slot 3");
+        Eq(intoTreasure.Width, 2, "filler width is the default 2");
+        Eq(intoTreasure.ExitRow, 3, "filler into the treasure room starts at the shifted exit row 3");
+        Eq(intoTreasure.EntryRow, 2, "filler into the treasure room ends at the treasure entry row 2");
+        var intoShifted = layout.Fillers.Single(f => f.BeforeSlotIndex == 2);
+        Eq(intoShifted.StartX, 13, "filler into the shifted room starts after slot 2");
+        Eq(intoShifted.ExitRow, 2, "filler into the shifted room starts at exit row 2");
+        Eq(intoShifted.EntryRow, 3, "filler into the shifted room ends at shifted entry row 3");
+        Eq(layout.Width, 62, "test flow width includes both 2-column filler gaps");
+        Assert(layout.Markers.Any(m => m.Kind == "chest" && m.X == 26 && m.Y == 2), "treasure chest marker is placed in the level");
+        Assert(layout.Markers.Any(m => m.Kind == "ghoul" && m.X == 59 && m.Y == 2), "boss ghoul marker is placed in the level");
+        Eq(layout.Segments[3].StartX, 23, "treasure room starts after the filler");
+        Assert(layout.Segments.Zip(layout.Segments.Skip(1), (a, b) => b.StartX >= a.EndX).All(ok => ok), "placed segments follow the order and never overlap");
     }
 
     private static string Format(GameEvent ev)

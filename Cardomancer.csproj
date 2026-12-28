@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
+    <Compile Include="tools/level_builder/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="core\Cardomancer.Core.csproj" />

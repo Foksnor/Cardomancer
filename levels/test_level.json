@@ -1,0 +1,77 @@
+{
+  "id": "test_level",
+  "slots": [
+    {
+      "type": "combat_inside",
+      "segment": "res://segments/combat_inside_a.tscn",
+      "fixed": false,
+      "seed": 10,
+      "shift": 0,
+      "padding": 2
+    },
+    {
+      "type": "combat_inside",
+      "segment": "res://segments/combat_inside_b.tscn",
+      "fixed": false,
+      "seed": 11,
+      "shift": 0,
+      "padding": 2
+    },
+    {
+      "type": "combat_inside",
+      "segment": "res://segments/combat_inside_a.tscn",
+      "fixed": false,
+      "seed": 12,
+      "shift": 0,
+      "padding": 2
+    },
+    {
+      "type": "treasure",
+      "segment": "res://segments/treasure.tscn",
+      "fixed": true,
+      "seed": 0,
+      "shift": 0,
+      "padding": 2
+    },
+    {
+      "type": "transition_in_out",
+      "segment": "res://segments/transition_in_out.tscn",
+      "fixed": true,
+      "seed": 0,
+      "shift": 0,
+      "padding": 2
+    },
+    {
+      "type": "combat_outside",
+      "segment": "res://segments/combat_outside_a.tscn",
+      "fixed": false,
+      "seed": 20,
+      "shift": 1,
+      "padding": 2
+    },
+    {
+      "type": "combat_outside",
+      "segment": "res://segments/combat_outside_b.tscn",
+      "fixed": false,
+      "seed": 21,
+      "shift": 0,
+      "padding": 2
+    },
+    {
+      "type": "transition_out_in",
+      "segment": "res://segments/transition_out_in.tscn",
+      "fixed": true,
+      "seed": 0,
+      "shift": 0,
+      "padding": 2
+    },
+    {
+      "type": "boss",
+      "segment": "res://segments/boss.tscn",
+      "fixed": true,
+      "seed": 0,
+      "shift": 0,
+      "padding": 2
+    }
+  ]
+}

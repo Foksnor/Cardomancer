@@ -10,6 +10,9 @@ public sealed class GameEngine
     public GameData Data { get; }
     public Loc Loc { get; }
 
+    /// <summary>Placed level for a level run. Null keeps the old 6x6 test room rules.</summary>
+    public LevelLayout? Layout { get; private set; }
+
     public GameEngine(GameData data, Loc loc)
     {
         Data = data;
@@ -30,8 +33,15 @@ public sealed class GameEngine
 
     // ---------------------------------------------------------------- setup
 
+    /// <summary>Sets the placed level used for movement and enemy visibility. Null selects the old test room.</summary>
+    public void SetLayout(LevelLayout? layout)
+    {
+        Layout = layout;
+    }
+
     public GameState NewGame(ulong seed)
     {
+        Layout = null;
         var s = new GameState
         {
             GridWidth = Data.Balance.GridWidth,
@@ -67,6 +77,64 @@ public sealed class GameEngine
                 Art = template.Art,
                 X = setup.X,
                 Y = setup.Y,
+                Hp = template.Hp,
+                MaxHp = template.Hp
+            };
+            for (int i = 0; i < Data.Balance.Slots; i++) enemy.Slots.Add(new SlotState());
+            BuildDeck(s, enemy, template.Deck);
+            s.Actors.Add(enemy);
+        }
+
+        StartNextTurn(s);
+        return s;
+    }
+
+    /// <summary>Starts a run on a placed level. Enemy markers become actors; chest markers are drawn only.</summary>
+    public GameState NewLevelGame(LevelLayout layout, ulong seed)
+    {
+        if (!layout.IsValid)
+            throw new InvalidDataException("Level layout is invalid: " + string.Join(" ", layout.Errors));
+        SetLayout(layout);
+
+        var s = new GameState
+        {
+            LevelId = layout.LevelId,
+            GridWidth = layout.Width,
+            GridHeight = layout.BandHeight,
+            RngState = Rng.NormalizeSeed(seed)
+        };
+
+        var ps = Data.Balance.Player;
+        var player = new ActorState
+        {
+            Id = ps.Id,
+            Kind = ActorKinds.Player,
+            NameKey = ps.NameKey,
+            Art = ps.Art,
+            X = layout.StartX,
+            Y = layout.StartY,
+            Hp = ps.Hp,
+            MaxHp = ps.Hp
+        };
+        for (int i = 0; i < Data.Balance.Slots; i++) player.Slots.Add(new SlotState());
+        BuildDeck(s, player, Data.CardsFile.StartingDeck);
+        PlaceStartingSlots(player, Data.CardsFile.StartingSlots);
+        s.Actors.Add(player);
+
+        int enemyNumber = 0;
+        foreach (var marker in layout.Markers)
+        {
+            if (marker.Kind == MarkerKinds.Chest) continue;
+            if (!Data.CardsFile.EnemyTemplates.TryGetValue(marker.Kind, out var template))
+                throw new InvalidDataException($"Marker '{marker.Kind}' at ({marker.X}, {marker.Y}) has no enemy template in data/cards.json.");
+            var enemy = new ActorState
+            {
+                Id = $"enemy_{++enemyNumber}",
+                Kind = ActorKinds.Enemy,
+                NameKey = template.NameKey,
+                Art = template.Art,
+                X = marker.X,
+                Y = marker.Y,
                 Hp = template.Hp,
                 MaxHp = template.Hp
             };
@@ -282,6 +350,7 @@ public sealed class GameEngine
         foreach (var enemy in s.Actors.Where(a => a.Kind == ActorKinds.Enemy && a.Alive).ToList())
         {
             if (!enemy.Alive || !player.Alive) continue;
+            if (Layout != null && !Layout.IsOnScreen(enemy.X, player.X)) continue;
             EnemyActivate(s, enemy, events);
         }
 
@@ -723,7 +792,7 @@ public sealed class GameEngine
         {
             int nx = mover.X + dx;
             int ny = mover.Y + dy;
-            if (nx < 0 || nx >= s.GridWidth || ny < 0 || ny >= s.GridHeight) break;
+            if (!IsWalkable(s, nx, ny)) break;
             if (!IsCellFree(s, nx, ny, mover)) break;
             mover.X = nx;
             mover.Y = ny;
@@ -746,6 +815,13 @@ public sealed class GameEngine
             Emit(s, events, new GameEvent("event.move", Name(mover), cell.x.ToString(), cell.y.ToString()));
             if (stopRange >= 0 && Distance(mover.X, mover.Y, target.X, target.Y) <= stopRange) break;
         }
+    }
+
+    /// <summary>A cell can be entered: inside the board and floor when a level is active. Height is ignored.</summary>
+    private bool IsWalkable(GameState s, int x, int y)
+    {
+        if (x < 0 || x >= s.GridWidth || y < 0 || y >= s.GridHeight) return false;
+        return Layout == null || Layout.IsFloor(x, y);
     }
 
     private bool IsCellFree(GameState s, int x, int y, ActorState? ignore)
@@ -783,7 +859,7 @@ public sealed class GameEngine
             foreach (var d in Dirs)
             {
                 var next = (x: cur.x + d.dx, y: cur.y + d.dy);
-                if (next.x < 0 || next.x >= s.GridWidth || next.y < 0 || next.y >= s.GridHeight) continue;
+                if (!IsWalkable(s, next.x, next.y)) continue;
                 if (parent.ContainsKey(next)) continue;
                 if (blocked.Contains(next) && next != goal) continue;
                 parent[next] = cur;

@@ -1,0 +1,17 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/SegmentScene.cs" id="1_seg"]
+
+[node name="CombatOutsideA" type="Node3D"]
+script = ExtResource("1_seg")
+SegmentId = "combat_outside_a"
+RoomType = "combat_outside"
+Theme = "Outside"
+EntryRows = PackedInt32Array(3)
+ExitRows = PackedInt32Array(3)
+Columns = PackedStringArray("W0 W0 W0 F0 W0 E0", "W0 F0 F0 F0 F0 E0", "W0 F0 F0 F0 F0 E0", "W0 F0 W0 F0 F0 E0", "W0 F0 W0 F0 F0 E0", "W0 F0 F0 F0 F0 E0", "W0 F0 F0 F0 F0 E0", "W0 F0 F0 F0 F1 E0", "W0 W0 W0 F0 W0 E0")
+Markers = PackedStringArray("ghoul@2,2", "ghoul@6,1")
+
+[node name="Visuals" type="Node3D" parent="."]
+
+[node name="Decorations" type="Node3D" parent="."]
