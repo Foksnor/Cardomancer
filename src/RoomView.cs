@@ -45,6 +45,8 @@ public partial class RoomView : Node3D
     private LevelLayout? _layout;
     private IReadOnlyList<SegmentScene?> _segmentScenes = System.Array.Empty<SegmentScene?>();
     private bool _built;
+    private bool _cameraPanning;
+    private Tween? _cameraPan;
     private readonly Dictionary<string, StandardMaterial3D> _materials = new();
     private readonly Dictionary<string, ActorNode> _actors = new();
     private readonly Dictionary<int, CorpseNode> _corpses = new();
@@ -100,6 +102,9 @@ public partial class RoomView : Node3D
     {
         if (!_built) BuildStatic();
         ClearDynamicNodes();
+        if (_cameraPan != null && GodotObject.IsInstanceValid(_cameraPan)) _cameraPan.Kill();
+        _cameraPan = null;
+        _cameraPanning = false;
         if (_levelRoot != null)
         {
             RemoveChild(_levelRoot);
@@ -389,7 +394,7 @@ public partial class RoomView : Node3D
 
         var player = state.Actors.FirstOrDefault(a => a.Kind == ActorKinds.Player);
         bool hasPlayer = player != null;
-        if (player != null && _cameraRig != null)
+        if (player != null && _cameraRig != null && !_cameraPanning)
             _cameraRig.Position = new Vector3(_layout.CameraCenterX(player.X), 0f, 0f);
         if (_camera != null && !_camera.Current) _camera.MakeCurrent();
 
@@ -538,13 +543,18 @@ public partial class RoomView : Node3D
         if (from.DistanceTo(to) < 0.001f) return;
 
         // The camera pans with the player's step instead of jumping ahead of the token.
-        if (node.IsPlayer && _layout != null && _cameraRig != null)
+        // While it pans, it owns the rig: a Sync from another event must not snap it.
+        if (node.IsPlayer && _cameraRig != null)
         {
-            float cameraTo = _layout.CameraCenterX(x);
-            if (Mathf.Abs(cameraTo - _cameraRig.Position.X) > 0.001f)
+            if (_cameraPan != null && GodotObject.IsInstanceValid(_cameraPan)) _cameraPan.Kill();
+            _cameraPan = null;
+            _cameraPanning = false;
+            float cameraTo = _layout != null ? _layout.CameraCenterX(x) : 0f;
+            if (_layout != null && Mathf.Abs(cameraTo - _cameraRig.Position.X) > 0.001f)
             {
-                var cameraTween = _cameraRig.CreateTween();
-                cameraTween.TweenProperty(_cameraRig, "position", new Vector3(cameraTo, 0f, 0f), duration)
+                _cameraPanning = true;
+                _cameraPan = _cameraRig.CreateTween();
+                _cameraPan.TweenProperty(_cameraRig, "position", new Vector3(cameraTo, 0f, 0f), duration)
                     .SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.InOut);
             }
         }
@@ -555,7 +565,12 @@ public partial class RoomView : Node3D
         await ToSignal(tween, Tween.SignalName.Finished);
         if (GodotObject.IsInstanceValid(node.Root)) node.Root.Position = to;
         if (node.IsPlayer && _layout != null && _cameraRig != null)
+        {
+            if (_cameraPan != null && GodotObject.IsInstanceValid(_cameraPan)) _cameraPan.Kill();
+            _cameraPan = null;
             _cameraRig.Position = new Vector3(_layout.CameraCenterX(x), 0f, 0f);
+            _cameraPanning = false;
+        }
         node.IsMoving = false;
     }
 

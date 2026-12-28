@@ -355,7 +355,7 @@ public static class LevelCamera
     /// <summary>Z of the look target on the band centre line, like main's test room.</summary>
     public const float LookTargetZ = 0.25f;
 
-    /// <summary>Camera centre ahead of the player in columns, so the play row shows columns playerX-1..playerX+16.</summary>
+    /// <summary>Camera centre ahead of the player in columns. Mid-level the play row shows columns playerX-1..playerX+16.</summary>
     public const float CentreAhead = 7.05f;
 
     /// <summary>Height of the cell centre point that the on-screen test projects.</summary>
@@ -364,8 +364,11 @@ public static class LevelCamera
     /// <summary>World z of the play row (row 2 of a 6-row band).</summary>
     public const float PlayRowZ = -0.5f;
 
-    /// <summary>World margin the view keeps past the last level column.</summary>
-    public const float EndMargin = 0.5f;
+    /// <summary>
+    /// World margin the view keeps past the first and last cell edge. It equals the room slab overhang
+    /// (the slab is 0.35 wider than the cell span), so no background shows past the room at either end.
+    /// </summary>
+    public const float EndMargin = 0.175f;
 
     /// <summary>Half width of the view in world units at the play row.</summary>
     public static float PlayRowHalfWidth()
@@ -383,13 +386,17 @@ public static class LevelCamera
 
     /// <summary>
     /// World x of the camera centre when the player stands at playerX. The camera follows the player and
-    /// stops at the level end so the last columns and the exit stay in view.
+    /// stops at both level ends, keeping both view edges inside the room slab so the exit stays in view.
     /// </summary>
     public static float CentreX(int playerX, int levelWidth)
     {
         float centre = playerX + CentreAhead;
-        if (levelWidth > 0) centre = MathF.Min(centre, levelWidth - PlayRowHalfWidth() + EndMargin);
-        return centre;
+        if (levelWidth <= 0) return centre;
+        float halfWidth = PlayRowHalfWidth();
+        float minCentre = -0.5f - EndMargin + halfWidth;
+        float maxCentre = levelWidth - 0.5f + EndMargin - halfWidth;
+        if (maxCentre < minCentre) return (minCentre + maxCentre) * 0.5f;
+        return Math.Clamp(centre, minCentre, maxCentre);
     }
 
     /// <summary>True when the centre of cell (x, y) projects inside the viewport for a camera at cameraX.</summary>

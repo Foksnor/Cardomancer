@@ -27,9 +27,9 @@ A segment is a scene whose root uses `src/SegmentScene.cs`. The root fields are 
 
 ## Camera and active cells
 
-The camera is perspective at main's room position and angle, with a 32 degree vertical field of view so about `LevelRules.DefaultViewColumns` (18) columns of the play row fit in the wide room viewport. It follows the player and shows columns `playerX-1` to `playerX+16`, so the player sits on the left side of the view. The camera stops at the level end so the exit stays in view. Perspective makes the visible columns differ per row: far rows show more columns and near rows show fewer.
+The camera is perspective at main's room position and angle, with a 32 degree vertical field of view. Mid-level the play row shows `LevelRules.DefaultViewColumns` (18) columns, `playerX-1` to `playerX+16`, so the player sits on the left side of the view. The camera follows the player and clamps at both level ends: the view edges stay inside the room slab, so no background shows past the room, and the play row still shows 18 columns of the level there. The range `playerX-1` to `playerX+16` only holds mid-level on the play row. Perspective makes the visible columns differ per row: far rows show more columns and near rows show fewer.
 
-A cell counts as on screen only when its centre is really drawn in the room viewport. The room view tests each cell with the actual `Camera3D` and installs that test on the layout, and gameplay uses it for acting, targeting, cleave, blocking and corpses. Enemies and corpses outside the view are hidden and take no part in the turn: they do not act, are not targeted and do not block movement.
+A cell counts as on screen only when its centre is really drawn in the room viewport. The room view tests each cell with the actual `Camera3D` and installs that test on the layout, and gameplay uses it for acting, targeting, cleave, blocking and corpses. Because the test projects the real camera for the cell's row, the distance at which an enemy acts depends on its row: on far rows an enemy attacks from farther ahead, on near rows from closer. Enemies and corpses outside the view are hidden and take no part in the turn: they do not act, are not targeted and do not block movement.
 
 ## End of a level
 

@@ -1902,15 +1902,39 @@ internal static class Program
                 for (int x = 0; x < 88; x++)
                 {
                     bool projected = LevelCamera.IsCellOnScreen(LevelCamera.CentreX(px, 88), x, row, band);
-                    Eq(projected, new LevelLayout { Width = 88, BandHeight = band, ViewWidth = LevelRules.DefaultViewColumns }.IsOnScreen(x, row, px),
+                    Eq(projected, new LevelLayout { Width = 88, BandHeight = band }.IsOnScreen(x, row, px),
                         $"layout on-screen rule matches the projection for column {x} row {row} at player column {px}");
                 }
             }
         }
         Eq(LevelCamera.CentreX(10, 88), 17.05f, "camera centre follows the player");
-        float endCentre = LevelCamera.CentreX(87, 88);
-        Assert(endCentre < 87 + LevelCamera.CentreAhead, "the camera stops at the level end");
-        Assert(LevelCamera.IsCellOnScreen(endCentre, 87, 2, band), "the exit column stays in view at the level end");
+
+        // The camera clamps at both level ends: both view edges stay inside the room slab and the play row still shows 18 columns.
+        float halfWidth = LevelCamera.PlayRowHalfWidth();
+        float slabLeft = -0.5f - LevelCamera.EndMargin;
+        float slabRight = 88 - 0.5f + LevelCamera.EndMargin;
+        foreach (int edgeX in new[] { 0, 87 })
+        {
+            float edgeCentre = LevelCamera.CentreX(edgeX, 88);
+            int edgeVisible = 0, edgeLeft = 0, edgeRight = 0;
+            for (int x = 0; x < 88; x++)
+            {
+                if (!LevelCamera.IsCellOnScreen(edgeCentre, x, 2, band)) continue;
+                if (edgeVisible == 0) edgeLeft = x;
+                edgeRight = x;
+                edgeVisible++;
+            }
+            string endName = edgeX == 0 ? "start" : "end";
+            Assert(edgeCentre - halfWidth >= slabLeft - 0.001f, $"the view at the level {endName} shows no background left of the room");
+            Assert(edgeCentre + halfWidth <= slabRight + 0.001f, $"the view at the level {endName} shows no background right of the room");
+            Eq(edgeVisible, LevelRules.DefaultViewColumns, $"the play row shows 18 columns at the level {endName}");
+            Eq(edgeLeft, edgeX == 0 ? 0 : edgeX - 17, $"the view at the level {endName} starts on a level column");
+            Eq(edgeRight, edgeX == 0 ? 17 : edgeX, $"the view at the level {endName} ends on a level column");
+        }
+        Assert(LevelCamera.CentreX(0, 88) > LevelCamera.CentreAhead, "the camera stops at the level start");
+        Assert(LevelCamera.CentreX(87, 88) < 87 + LevelCamera.CentreAhead, "the camera stops at the level end");
+        Assert(LevelCamera.IsCellOnScreen(LevelCamera.CentreX(0, 88), 0, 2, band), "the start column stays in view at the level start");
+        Assert(LevelCamera.IsCellOnScreen(LevelCamera.CentreX(87, 88), 87, 2, band), "the exit column stays in view at the level end");
 
         var hall = Hall("gate_hall", RoomTypes.CombatInside, 30, 2);
         hall.Markers = new[] { "ghoul@2,2", "carrion_ghoul@25,2" };

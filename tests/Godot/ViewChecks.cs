@@ -194,6 +194,53 @@ public partial class ViewChecks : Node
         Check(room.IsCellOnScreen(27, 0, 10), "a far row shows column 27 while the play row hides it");
         Check(!room.IsCellOnScreen(9, 5, 10), "a near row hides column 9 while the play row shows it");
 
+        // The view clamps at both level ends: still 18 play-row columns and no background past the room slab.
+        const float slabOverhang = 0.175f; // RoomView slab is 0.35 wider than the cell span.
+        float slabLeft = -0.5f - slabOverhang;
+        float slabRight = level.Layout.Width - 0.5f + slabOverhang;
+        float halfWidth = LevelCamera.PlayRowHalfWidth();
+        foreach (int edgeX in new[] { 0, level.Layout.Width - 1 })
+        {
+            player.X = edgeX;
+            room.Sync(state, data, loc);
+            float rigX = rig.Position.X;
+            Check(rigX - halfWidth >= slabLeft - 0.001f && rigX + halfWidth <= slabRight + 0.001f,
+                $"the camera view at player column {edgeX} stays inside the room slab");
+            int edgeVisible = 0, edgeLeft = -1, edgeRight = -1;
+            for (int x = 0; x < level.Layout.Width; x++)
+            {
+                if (!room.IsCellOnScreen(x, 2, edgeX)) continue;
+                if (edgeVisible == 0) edgeLeft = x;
+                edgeRight = x;
+                edgeVisible++;
+            }
+            Check(edgeVisible == LevelRules.DefaultViewColumns, $"the play row shows 18 columns at player column {edgeX} (got {edgeVisible})");
+            Check(edgeX == 0 ? edgeLeft == 0 && edgeRight == 17 : edgeRight == level.Layout.Width - 1 && edgeLeft == level.Layout.Width - 18,
+                $"the view at player column {edgeX} shows the level columns {edgeLeft}..{edgeRight}");
+        }
+
+        // A player step pans the camera with the token, and a Sync during the pan cannot snap the rig.
+        player.X = 10;
+        room.Sync(state, data, loc);
+        float panFrom = rig.Position.X;
+        float panTo = level.Layout.CameraCenterX(11);
+        player.X = 11;
+        Task pan = room.MoveActorAsync(player.Id, 11, 2, 0.3);
+        bool sawPanMid = false;
+        bool syncSnapped = false;
+        while (!pan.IsCompleted)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            float rigX = rig.Position.X;
+            if (rigX > panFrom + 0.01f && rigX < panTo - 0.01f) sawPanMid = true;
+            room.Sync(state, data, loc, false);
+            if (!Mathf.IsEqualApprox(rig.Position.X, rigX)) syncSnapped = true;
+        }
+        await pan;
+        Check(sawPanMid, "the camera rig moves smoothly during a player step");
+        Check(!syncSnapped, "a Sync during the camera pan does not snap the rig");
+        Check(Mathf.IsEqualApprox(rig.Position.X, panTo), "the camera rig ends on the player's new column");
+
         // RoomView.IsCellOnScreen also works when the rig is still at another player column (mid-turn queries).
         player.X = 10;
         room.Sync(state, data, loc);
