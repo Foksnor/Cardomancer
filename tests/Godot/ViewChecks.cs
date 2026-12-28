@@ -142,6 +142,13 @@ public partial class ViewChecks : Node
         var player = engine.Player(state)!;
         room.Sync(state, data, loc);
 
+        // An event with a stale non-empty id gives no actor, even when an actor has that name.
+        Check(GameRoot.FindEventActor(state, loc, player.Id, "") == player, "an event actor id finds its actor");
+        Check(GameRoot.FindEventActor(state, loc, "stale_id", loc.T(player.NameKey)) == null,
+            "a stale event actor id gives no actor instead of a same-name actor");
+        Check(GameRoot.FindEventActor(state, loc, "", loc.T(player.NameKey)) == player,
+            "an empty event actor id falls back to the unique name");
+
         // Direct projection with the real Camera3D at the camera centre for a player column.
         bool Projected(int playerX, int x, int y)
         {
