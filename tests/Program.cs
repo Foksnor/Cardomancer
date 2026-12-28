@@ -1878,7 +1878,7 @@ internal static class Program
         int visible = 0, left = 0, right = 0;
         for (int x = 0; x < 88; x++)
         {
-            if (!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), x, 2, band)) continue;
+            if (!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, 88), x, 2, band)) continue;
             if (visible == 0) left = x;
             right = x;
             visible++;
@@ -1887,13 +1887,13 @@ internal static class Program
         Eq(left, playerX - 1, "the view starts one column behind the player");
         Eq(right, playerX + 16, "the view reaches 16 columns ahead of the player");
         Assert(playerX - left < (right - left) / 2f, "the player sits left of the centre of the view");
-        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 8, 2, band), "column 8 behind the player is hidden at the play row");
-        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 27, 2, band), "column 27 ahead is hidden at the play row");
+        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, 88), 8, 2, band), "column 8 behind the player is hidden at the play row");
+        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, 88), 27, 2, band), "column 27 ahead is hidden at the play row");
 
         // Perspective makes the visible columns differ per row: far rows show more, near rows fewer.
-        Assert(LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 27, 0, band) && !LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 27, 2, band),
+        Assert(LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, 88), 27, 0, band) && !LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, 88), 27, 2, band),
             "a far row shows a column that the play row hides");
-        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 9, 5, band) && LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), 9, 2, band),
+        Assert(!LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, 88), 9, 5, band) && LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, 88), 9, 2, band),
             "a near row hides a column that the play row shows");
         foreach (int px in new[] { 0, 10, 40, 87 })
         {
@@ -1901,13 +1901,16 @@ internal static class Program
             {
                 for (int x = 0; x < 88; x++)
                 {
-                    bool projected = LevelCamera.IsCellOnScreen(LevelCamera.CentreX(px), x, row, band);
+                    bool projected = LevelCamera.IsCellOnScreen(LevelCamera.CentreX(px, 88), x, row, band);
                     Eq(projected, new LevelLayout { Width = 88, BandHeight = band, ViewWidth = LevelRules.DefaultViewColumns }.IsOnScreen(x, row, px),
                         $"layout on-screen rule matches the projection for column {x} row {row} at player column {px}");
                 }
             }
         }
-        Eq(LevelCamera.CentreX(10), 17.05f, "camera centre follows the player");
+        Eq(LevelCamera.CentreX(10, 88), 17.05f, "camera centre follows the player");
+        float endCentre = LevelCamera.CentreX(87, 88);
+        Assert(endCentre < 87 + LevelCamera.CentreAhead, "the camera stops at the level end");
+        Assert(LevelCamera.IsCellOnScreen(endCentre, 87, 2, band), "the exit column stays in view at the level end");
 
         var hall = Hall("gate_hall", RoomTypes.CombatInside, 30, 2);
         hall.Markers = new[] { "ghoul@2,2", "carrion_ghoul@25,2" };
@@ -1964,7 +1967,7 @@ internal static class Program
     private static void HiddenActorsTakeNoPart()
     {
         // wide_cleave hits the on-screen primary but not a hidden enemy next to it.
-        var cleaveHall = Hall("cleave_hall", RoomTypes.CombatInside, 15, 2);
+        var cleaveHall = Hall("cleave_hall", RoomTypes.CombatInside, 30, 2);
         cleaveHall.Markers = new[] { "ghoul@9,2", "ghoul@8,2" };
         var cleaveLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "cleave_hall")), cleaveHall);
         Assert(cleaveLayout.IsValid, "cleave hall is valid: " + string.Join(" ", cleaveLayout.Errors));
@@ -1987,7 +1990,7 @@ internal static class Program
         Eq(hidden.Hp, hiddenHp, "wide_cleave does not hit the hidden enemy");
 
         // quick_step and advance have no target when the only enemy is hidden.
-        var targetHall = Hall("hidden_target_hall", RoomTypes.CombatInside, 15, 2);
+        var targetHall = Hall("hidden_target_hall", RoomTypes.CombatInside, 30, 2);
         targetHall.Markers = new[] { "ghoul@8,2" };
         var targetLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "hidden_target_hall")), targetHall);
         Assert(targetLayout.IsValid, "hidden target hall is valid: " + string.Join(" ", targetLayout.Errors));
@@ -2010,12 +2013,12 @@ internal static class Program
         // A detour path to a visible target goes through the hidden column behind the player.
         var detourRows = new[]
         {
-            "EEEEEEE..EEEEEE",
-            "EEEEEEE.##EEEEE",
-            "...............",
-            "EEEEEEEEEEEEEEE",
-            "EEEEEEEEEEEEEEE",
-            "EEEEEEEEEEEEEEE"
+            "EEEEEEE..EEEEEEEEEEEEEEEEEEEEE",
+            "EEEEEEE.##EEEEEEEEEEEEEEEEEEEE",
+            "..............................",
+            "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+            "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+            "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
         };
         var enemyDetour = MakeSegment("enemy_detour_hall", RoomTypes.CombatInside, detourRows, new[] { 2 }, new[] { 2 }, "ghoul@8,0", "ghoul@7,1");
         var enemyDetourLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "enemy_detour_hall")), enemyDetour);
@@ -2054,7 +2057,7 @@ internal static class Program
 
         // grave_knowledge skips a hidden corpse in range and takes a visible one.
         var knowledgeEngine = EngineWith(CardDef("grave_knowledge", TargetRule.NearestCorpse, 2, Step(StepType.CorpseXp, 4)));
-        var corpseHall = Hall("knowledge_hall", RoomTypes.CombatInside, 15, 2);
+        var corpseHall = Hall("knowledge_hall", RoomTypes.CombatInside, 30, 2);
         var corpseLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "knowledge_hall")), corpseHall);
         Assert(corpseLayout.IsValid, "knowledge hall is valid: " + string.Join(" ", corpseLayout.Errors));
         var hiddenCorpseState = knowledgeEngine.NewLevelGame(corpseLayout, 105);

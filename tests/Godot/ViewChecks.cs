@@ -164,7 +164,7 @@ public partial class ViewChecks : Node
                     bool expected = Projected(playerX, x, row);
                     if (room.IsCellOnScreen(x, row, playerX) != expected) viewMismatches++;
                     if (level.Layout.IsOnScreen(x, row, playerX) != expected) viewMismatches++;
-                    if (LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), x, row, level.Layout.BandHeight) != expected) coreMismatches++;
+                    if (LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, level.Layout.Width), x, row, level.Layout.BandHeight) != expected) coreMismatches++;
                     sampled++;
                 }
             }

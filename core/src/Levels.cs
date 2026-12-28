@@ -361,8 +361,36 @@ public static class LevelCamera
     /// <summary>Height of the cell centre point that the on-screen test projects.</summary>
     public const float CellCentreHeight = 0.05f;
 
-    /// <summary>World x of the camera centre when the player stands at playerX.</summary>
-    public static float CentreX(int playerX) => playerX + CentreAhead;
+    /// <summary>World z of the play row (row 2 of a 6-row band).</summary>
+    public const float PlayRowZ = -0.5f;
+
+    /// <summary>World margin the view keeps past the last level column.</summary>
+    public const float EndMargin = 0.5f;
+
+    /// <summary>Half width of the view in world units at the play row.</summary>
+    public static float PlayRowHalfWidth()
+    {
+        float dy = CellCentreHeight - Height;
+        float dz = PlayRowZ - (LookTargetZ + Back);
+        float fy = -Height;
+        float fz = -Back;
+        float length = MathF.Sqrt(fy * fy + fz * fz);
+        fy /= length;
+        fz /= length;
+        float forward = dy * fy + dz * fz;
+        return forward * MathF.Tan(FovDegrees * MathF.PI / 360f) * RoomAspect;
+    }
+
+    /// <summary>
+    /// World x of the camera centre when the player stands at playerX. The camera follows the player and
+    /// stops at the level end so the last columns and the exit stay in view.
+    /// </summary>
+    public static float CentreX(int playerX, int levelWidth)
+    {
+        float centre = playerX + CentreAhead;
+        if (levelWidth > 0) centre = MathF.Min(centre, levelWidth - PlayRowHalfWidth() + EndMargin);
+        return centre;
+    }
 
     /// <summary>True when the centre of cell (x, y) projects inside the viewport for a camera at cameraX.</summary>
     public static bool IsCellOnScreen(float cameraX, int x, int y, int bandHeight)
@@ -457,10 +485,10 @@ public sealed class LevelLayout
 
     /// <summary>True when the view draws cell (x, y) while the player stands at playerX.</summary>
     public bool IsOnScreen(int x, int y, int playerX) =>
-        OnScreenTest?.Invoke(x, y, playerX) ?? LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX), x, y, BandHeight);
+        OnScreenTest?.Invoke(x, y, playerX) ?? LevelCamera.IsCellOnScreen(LevelCamera.CentreX(playerX, Width), x, y, BandHeight);
 
     /// <summary>World x of the camera centre while the player stands at playerX.</summary>
-    public float CameraCenterX(int playerX) => LevelCamera.CentreX(playerX);
+    public float CameraCenterX(int playerX) => LevelCamera.CentreX(playerX, Width);
 }
 
 /// <summary>Turns a level file and its segment data into one placed grid. This is the single placement rule.</summary>
