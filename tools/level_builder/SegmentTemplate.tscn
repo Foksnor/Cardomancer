@@ -1,0 +1,10 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/SegmentScene.cs" id="1_segment"]
+
+[node name="Segment" type="Node3D"]
+script = ExtResource("1_segment")
+
+[node name="Visuals" type="Node3D" parent="."]
+
+[node name="Decorations" type="Node3D" parent="."]

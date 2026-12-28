@@ -10,6 +10,9 @@ public sealed class GameEngine
     public GameData Data { get; }
     public Loc Loc { get; }
 
+    /// <summary>Placed level for a level run. Null keeps the old 6x6 test room rules.</summary>
+    public LevelLayout? Layout { get; private set; }
+
     public GameEngine(GameData data, Loc loc)
     {
         Data = data;
@@ -30,8 +33,15 @@ public sealed class GameEngine
 
     // ---------------------------------------------------------------- setup
 
+    /// <summary>Sets the placed level used for movement and enemy visibility. Null selects the old test room.</summary>
+    public void SetLayout(LevelLayout? layout)
+    {
+        Layout = layout;
+    }
+
     public GameState NewGame(ulong seed)
     {
+        Layout = null;
         var s = new GameState
         {
             GridWidth = Data.Balance.GridWidth,
@@ -79,6 +89,64 @@ public sealed class GameEngine
         return s;
     }
 
+    /// <summary>Starts a run on a placed level. Enemy markers become actors; chest markers are drawn only.</summary>
+    public GameState NewLevelGame(LevelLayout layout, ulong seed)
+    {
+        if (!layout.IsValid)
+            throw new InvalidDataException("Level layout is invalid: " + string.Join(" ", layout.Errors));
+        SetLayout(layout);
+
+        var s = new GameState
+        {
+            LevelId = layout.LevelId,
+            GridWidth = layout.Width,
+            GridHeight = layout.BandHeight,
+            RngState = Rng.NormalizeSeed(seed)
+        };
+
+        var ps = Data.Balance.Player;
+        var player = new ActorState
+        {
+            Id = ps.Id,
+            Kind = ActorKinds.Player,
+            NameKey = ps.NameKey,
+            Art = ps.Art,
+            X = layout.StartX,
+            Y = layout.StartY,
+            Hp = ps.Hp,
+            MaxHp = ps.Hp
+        };
+        for (int i = 0; i < Data.Balance.Slots; i++) player.Slots.Add(new SlotState());
+        BuildDeck(s, player, Data.CardsFile.StartingDeck);
+        PlaceStartingSlots(player, Data.CardsFile.StartingSlots);
+        s.Actors.Add(player);
+
+        int enemyNumber = 0;
+        foreach (var marker in layout.Markers)
+        {
+            if (marker.Kind == MarkerKinds.Chest) continue;
+            if (!Data.CardsFile.EnemyTemplates.TryGetValue(marker.Kind, out var template))
+                throw new InvalidDataException($"Marker '{marker.Kind}' at ({marker.X}, {marker.Y}) has no enemy template in data/cards.json.");
+            var enemy = new ActorState
+            {
+                Id = $"enemy_{++enemyNumber}",
+                Kind = ActorKinds.Enemy,
+                NameKey = template.NameKey,
+                Art = template.Art,
+                X = marker.X,
+                Y = marker.Y,
+                Hp = template.Hp,
+                MaxHp = template.Hp
+            };
+            for (int i = 0; i < Data.Balance.Slots; i++) enemy.Slots.Add(new SlotState());
+            BuildDeck(s, enemy, template.Deck);
+            s.Actors.Add(enemy);
+        }
+
+        StartNextTurn(s);
+        return s;
+    }
+
     private void BuildDeck(GameState s, ActorState actor, IEnumerable<string> cardIds)
     {
         foreach (var id in cardIds)
@@ -112,6 +180,14 @@ public sealed class GameEngine
 
     public ActorState? ActorAt(GameState s, int x, int y) => s.Actors.FirstOrDefault(a => a.Alive && a.X == x && a.Y == y);
     public CorpseState? CorpseAt(GameState s, int x, int y) => s.Corpses.FirstOrDefault(c => c.Hp > 0 && c.X == x && c.Y == y);
+
+    /// <summary>Only cells the camera really draws take part. The camera follows the player; without a level every cell counts.</summary>
+    private bool IsOnScreen(GameState s, int x, int y)
+    {
+        if (Layout == null) return true;
+        var player = Player(s);
+        return player == null || Layout.IsOnScreen(x, y, player.X);
+    }
 
     // ---------------------------------------------------------------- turn flow
 
@@ -272,7 +348,7 @@ public sealed class GameEngine
             Emit(s, events, new GameEvent("event.lost"));
             return;
         }
-        if (!AnyLivingEnemies(s))
+        if (HasWon(s, player))
         {
             Win(s, events);
             return;
@@ -282,6 +358,7 @@ public sealed class GameEngine
         foreach (var enemy in s.Actors.Where(a => a.Kind == ActorKinds.Enemy && a.Alive).ToList())
         {
             if (!enemy.Alive || !player.Alive) continue;
+            if (!IsOnScreen(s, enemy.X, enemy.Y)) continue;
             EnemyActivate(s, enemy, events);
         }
 
@@ -291,12 +368,14 @@ public sealed class GameEngine
             Emit(s, events, new GameEvent("event.lost"));
             return;
         }
-        if (!AnyLivingEnemies(s))
-        {
-            Win(s, events);
-            return;
-        }
         s.Phase = Phases.RoundComplete;
+    }
+
+    /// <summary>A level is won on its exit column. The old test room is won when no enemy is left.</summary>
+    private bool HasWon(GameState s, ActorState player)
+    {
+        if (Layout != null) return Layout.AtExit(player.X);
+        return !AnyLivingEnemies(s);
     }
 
     /// <summary>Runs End Turn and the next turn draw on a deep copy (including random state).</summary>
@@ -439,7 +518,7 @@ public sealed class GameEngine
                 if (!actor.Alive) return;
                 int before = actor.Hp;
                 actor.Hp = Math.Min(actor.MaxHp, actor.Hp + step.Amount);
-                Emit(s, events, new GameEvent("event.heal", Name(actor), (actor.Hp - before).ToString()));
+                Emit(s, events, new GameEvent("event.heal", Name(actor), (actor.Hp - before).ToString(), actor.Id));
                 return;
             }
             case StepType.Move:
@@ -524,7 +603,7 @@ public sealed class GameEngine
     private void EnemyActivate(GameState s, ActorState enemy, List<GameEvent> events)
     {
         if (!enemy.Alive) return;
-        Emit(s, events, new GameEvent("event.act", Name(enemy)));
+        Emit(s, events, new GameEvent("event.act", Name(enemy), enemy.Id));
 
         // Fill empty slots from hand, left to right.
         for (int i = 0; i < enemy.Slots.Count; i++)
@@ -601,7 +680,7 @@ public sealed class GameEngine
             case TargetRule.NearestCorpse:
             {
                 var corpse = s.Corpses
-                    .Where(c => c.Hp > 0 && Distance(actor.X, actor.Y, c.X, c.Y) <= def.Range)
+                    .Where(c => c.Hp > 0 && IsOnScreen(s, c.X, c.Y) && Distance(actor.X, actor.Y, c.X, c.Y) <= def.Range)
                     .OrderBy(c => Distance(actor.X, actor.Y, c.X, c.Y))
                     .ThenBy(c => c.Id)
                     .FirstOrDefault();
@@ -617,7 +696,7 @@ public sealed class GameEngine
     private IEnumerable<ActorState> OpposingActors(GameState s, ActorState actor)
     {
         string opposingKind = actor.Kind == ActorKinds.Player ? ActorKinds.Enemy : ActorKinds.Player;
-        return s.Actors.Where(a => a.Alive && a.Kind == opposingKind);
+        return s.Actors.Where(a => a.Alive && a.Kind == opposingKind && IsOnScreen(s, a.X, a.Y));
     }
 
     private ActorState? NearestOpposingActor(GameState s, ActorState actor, int maxRange)
@@ -640,7 +719,7 @@ public sealed class GameEngine
             var victim = target.Actor;
             if (!victim.Alive) return;
             victim.Hp = Math.Max(0, victim.Hp - amount);
-            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Name(victim)));
+            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Name(victim), source.Id, victim.Id));
             if (victim.Hp == 0)
             {
                 if (victim.Kind == ActorKinds.Enemy)
@@ -661,7 +740,7 @@ public sealed class GameEngine
             var corpse = target.Corpse;
             if (corpse.Hp <= 0) return;
             corpse.Hp = Math.Max(0, corpse.Hp - amount);
-            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Loc.T(corpse.NameKey)));
+            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Loc.T(corpse.NameKey), source.Id, corpse.Id.ToString()));
             if (corpse.Hp == 0)
             {
                 s.Corpses.Remove(corpse);
@@ -723,11 +802,11 @@ public sealed class GameEngine
         {
             int nx = mover.X + dx;
             int ny = mover.Y + dy;
-            if (nx < 0 || nx >= s.GridWidth || ny < 0 || ny >= s.GridHeight) break;
+            if (!IsWalkable(s, nx, ny)) break;
             if (!IsCellFree(s, nx, ny, mover)) break;
             mover.X = nx;
             mover.Y = ny;
-            Emit(s, events, new GameEvent("event.move", Name(mover), nx.ToString(), ny.ToString()));
+            Emit(s, events, new GameEvent("event.move", Name(mover), nx.ToString(), ny.ToString(), mover.Id));
         }
     }
 
@@ -743,17 +822,24 @@ public sealed class GameEngine
             mover.X = cell.x;
             mover.Y = cell.y;
             moved++;
-            Emit(s, events, new GameEvent("event.move", Name(mover), cell.x.ToString(), cell.y.ToString()));
+            Emit(s, events, new GameEvent("event.move", Name(mover), cell.x.ToString(), cell.y.ToString(), mover.Id));
             if (stopRange >= 0 && Distance(mover.X, mover.Y, target.X, target.Y) <= stopRange) break;
         }
+    }
+
+    /// <summary>A cell can be entered: inside the board and floor when a level is active. Height is ignored.</summary>
+    private bool IsWalkable(GameState s, int x, int y)
+    {
+        if (x < 0 || x >= s.GridWidth || y < 0 || y >= s.GridHeight) return false;
+        return Layout == null || Layout.IsFloor(x, y);
     }
 
     private bool IsCellFree(GameState s, int x, int y, ActorState? ignore)
     {
         foreach (var a in s.Actors)
-            if (a.Alive && !ReferenceEquals(a, ignore) && a.X == x && a.Y == y) return false;
+            if (a.Alive && !ReferenceEquals(a, ignore) && IsOnScreen(s, a.X, a.Y) && a.X == x && a.Y == y) return false;
         foreach (var c in s.Corpses)
-            if (c.Hp > 0 && c.X == x && c.Y == y) return false;
+            if (c.Hp > 0 && IsOnScreen(s, c.X, c.Y) && c.X == x && c.Y == y) return false;
         return true;
     }
 
@@ -767,9 +853,9 @@ public sealed class GameEngine
 
         var blocked = new HashSet<(int x, int y)>();
         foreach (var a in s.Actors)
-            if (a.Alive && !ReferenceEquals(a, mover)) blocked.Add((a.X, a.Y));
+            if (a.Alive && !ReferenceEquals(a, mover) && IsOnScreen(s, a.X, a.Y)) blocked.Add((a.X, a.Y));
         foreach (var c in s.Corpses)
-            if (c.Hp > 0) blocked.Add((c.X, c.Y));
+            if (c.Hp > 0 && IsOnScreen(s, c.X, c.Y)) blocked.Add((c.X, c.Y));
 
         var parent = new Dictionary<(int x, int y), (int x, int y)>();
         var queue = new Queue<(int x, int y)>();
@@ -783,7 +869,7 @@ public sealed class GameEngine
             foreach (var d in Dirs)
             {
                 var next = (x: cur.x + d.dx, y: cur.y + d.dy);
-                if (next.x < 0 || next.x >= s.GridWidth || next.y < 0 || next.y >= s.GridHeight) continue;
+                if (!IsWalkable(s, next.x, next.y)) continue;
                 if (parent.ContainsKey(next)) continue;
                 if (blocked.Contains(next) && next != goal) continue;
                 parent[next] = cur;

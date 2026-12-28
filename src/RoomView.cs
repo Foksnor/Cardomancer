@@ -6,7 +6,7 @@ using Godot;
 
 namespace Cardomancer.Game;
 
-/// <summary>Simple angled 3D test room: grid cells, white icon tokens, health bars, and animations.</summary>
+/// <summary>Level view: draws the placed segment grid, follows the player with a camera rig, and animates actors.</summary>
 public partial class RoomView : Node3D
 {
     private sealed class ActorNode
@@ -19,6 +19,7 @@ public partial class RoomView : Node3D
         public MeshInstance3D HpFill = null!;
         public float HpBarY;
         public bool IsMoving;
+        public bool IsPlayer;
     }
 
     private sealed class CorpseNode
@@ -33,14 +34,20 @@ public partial class RoomView : Node3D
     private static readonly Color ActorIconColor = Colors.White;
     private static readonly Color CorpseIconColor = new(0.72f, 0.76f, 0.84f, 0.95f);
 
+    // Perspective camera tilted down at the row band, like main's test room. The rig follows the player.
+    private static readonly Vector3 CameraLookTarget = new(0f, 0f, LevelCamera.LookTargetZ);
+    private static readonly Vector3 CameraPosition = new(0f, LevelCamera.Height, LevelCamera.LookTargetZ + LevelCamera.Back);
+
     private Node3D? _dynamic;
-    private Node3D? _tilesRoot;
-    private int _tilesW;
-    private int _tilesH;
-    private bool _built;
+    private Node3D? _levelRoot;
+    private Node3D? _cameraRig;
     private Camera3D? _camera;
-    private int _gridWidth = 6;
-    private int _gridHeight = 6;
+    private LevelLayout? _layout;
+    private IReadOnlyList<SegmentScene?> _segmentScenes = System.Array.Empty<SegmentScene?>();
+    private bool _built;
+    private bool _cameraPanning;
+    private Tween? _cameraPan;
+    private readonly Dictionary<string, StandardMaterial3D> _materials = new();
     private readonly Dictionary<string, ActorNode> _actors = new();
     private readonly Dictionary<int, CorpseNode> _corpses = new();
 
@@ -60,86 +67,335 @@ public partial class RoomView : Node3D
             BackgroundColor = new Color("#0a0e15"),
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
             AmbientLightColor = new Color("#c9d4e6"),
-            AmbientLightEnergy = 0.85f
+            AmbientLightEnergy = 0.55f
         };
         AddChild(new WorldEnvironment { Environment = env });
 
+        // Global cool moonlight. Inside segments add a warm torch accent on top of it.
         var light = new DirectionalLight3D
         {
             RotationDegrees = new Vector3(-52, -32, 0),
-            LightEnergy = 1.1f,
-            LightColor = new Color("#fff4e0"),
+            LightEnergy = 0.85f,
+            LightColor = new Color("#d0e0ff"),
             ShadowEnabled = false
         };
         AddChild(light);
 
+        _cameraRig = new Node3D { Name = "CameraRig" };
+        AddChild(_cameraRig);
         _camera = new Camera3D
         {
-            Fov = 40f,
-            Position = new Vector3(0f, 7.6f, 6.2f),
+            Fov = LevelCamera.FovDegrees,
+            KeepAspect = Camera3D.KeepAspectEnum.Height,
+            Position = CameraPosition,
             Current = true
         };
-        AddChild(_camera);
-        _camera.LookAt(new Vector3(0f, 0f, 0.25f), Vector3.Up);
+        _cameraRig.AddChild(_camera);
+        _camera.LookAt(CameraLookTarget, Vector3.Up);
 
         _dynamic = new Node3D { Name = "Dynamic" };
         AddChild(_dynamic);
     }
 
-    private void BuildTiles(int width, int height)
+    /// <summary>Sets the level to draw. Replaces the old level visuals, instances, actors and corpses.</summary>
+    public void SetLevel(LevelLayout layout, IReadOnlyList<SegmentScene?> scenes)
     {
-        if (_tilesRoot != null)
+        if (!_built) BuildStatic();
+        ClearDynamicNodes();
+        if (_cameraPan != null && GodotObject.IsInstanceValid(_cameraPan)) _cameraPan.Kill();
+        _cameraPan = null;
+        _cameraPanning = false;
+        if (_levelRoot != null)
         {
-            _tilesRoot.QueueFree();
-            _tilesRoot = null;
+            RemoveChild(_levelRoot);
+            _levelRoot.QueueFree();
+            _levelRoot = null;
         }
-        _tilesW = width;
-        _tilesH = height;
-        _tilesRoot = new Node3D { Name = "Tiles" };
-        AddChild(_tilesRoot);
+
+        _layout = layout;
+        _segmentScenes = scenes;
+        _layout.OnScreenTest = IsCellOnScreen;
+        _levelRoot = new Node3D { Name = "Level" };
+        AddChild(_levelRoot);
+        if (_dynamic != null) MoveChild(_levelRoot, _dynamic.GetIndex());
+        BuildLevelVisuals();
+
+        if (_cameraRig != null) _cameraRig.Position = new Vector3(layout.CameraCenterX(layout.StartX), 0f, 0f);
+    }
+
+    public override void _ExitTree()
+    {
+        if (_layout != null) _layout.OnScreenTest = null;
+    }
+
+    private void ClearDynamicNodes()
+    {
+        if (_dynamic != null)
+        {
+            foreach (var child in _dynamic.GetChildren())
+            {
+                _dynamic.RemoveChild(child);
+                child.QueueFree();
+            }
+        }
+        _actors.Clear();
+        _corpses.Clear();
+    }
+
+    private void BuildLevelVisuals()
+    {
+        if (_layout == null || _levelRoot == null || _layout.Width <= 0) return;
+        var layout = _layout;
+        float zCenter = (layout.BandHeight - 1) / 2f;
 
         var slab = new MeshInstance3D
         {
-            Mesh = new BoxMesh { Size = new Vector3(width + 0.35f, 0.12f, height + 0.35f) },
-            Position = new Vector3(0, -0.09f, 0),
-            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color("#060910"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded }
+            Mesh = new BoxMesh { Size = new Vector3(layout.Width + 0.35f, 0.12f, layout.BandHeight + 0.35f) },
+            Position = new Vector3((layout.Width - 1) * 0.5f, -0.09f, 0f),
+            MaterialOverride = Material("slab", new Color("#060910"))
         };
-        _tilesRoot.AddChild(slab);
+        _levelRoot.AddChild(slab);
 
-        var tileA = new StandardMaterial3D { AlbedoColor = new Color("#232d40"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
-        var tileB = new StandardMaterial3D { AlbedoColor = new Color("#1c2535"), ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded };
-        var boxMesh = new BoxMesh { Size = new Vector3(0.92f, 0.08f, 0.92f) };
-        for (int x = 0; x < width; x++)
+        var columnThemes = BuildColumnThemes(layout);
+        for (int x = 0; x < layout.Width; x++)
         {
-            for (int y = 0; y < height; y++)
+            for (int y = 0; y < layout.BandHeight; y++)
             {
-                var tile = new MeshInstance3D
-                {
-                    Mesh = boxMesh,
-                    MaterialOverride = (x + y) % 2 == 0 ? tileA : tileB,
-                    Position = CellPosition(x, y)
-                };
-                _tilesRoot.AddChild(tile);
+                var tile = layout.TileAt(x, y);
+                if (!tile.IsEmpty) AddTile(x, y, tile, columnThemes[x]);
+            }
+        }
+
+        for (int slot = 0; slot < layout.Segments.Count; slot++)
+        {
+            var placed = layout.Segments[slot];
+            SegmentScene? scene = placed.SlotIndex >= 0 && placed.SlotIndex < _segmentScenes.Count
+                ? _segmentScenes[placed.SlotIndex]
+                : null;
+            if (scene != null)
+            {
+                if (scene.GetParent() is Node oldParent) oldParent.RemoveChild(scene);
+                scene.Name = $"Segment_{placed.SlotIndex + 1}_{placed.Def.Id}";
+                scene.Position = new Vector3(placed.StartX, 0f, placed.Shift - zCenter);
+                _levelRoot.AddChild(scene);
+            }
+            if (scene == null || !HasCustomLight(scene)) AddThemeLights(placed);
+        }
+
+        foreach (var marker in layout.Markers)
+        {
+            if (marker.Kind != MarkerKinds.Chest) continue;
+            _levelRoot.AddChild(CreateChestNode(marker.X, marker.Y));
+        }
+    }
+
+    private string[] BuildColumnThemes(LevelLayout layout)
+    {
+        var themes = new string[layout.Width];
+        for (int i = 0; i < themes.Length; i++) themes[i] = LevelThemes.Inside;
+        foreach (var placed in layout.Segments)
+        {
+            for (int localX = 0; localX < placed.Width; localX++)
+            {
+                int x = placed.StartX + localX;
+                if (x >= 0 && x < themes.Length) themes[x] = ThemeForColumn(placed.Def, localX);
+            }
+        }
+        foreach (var filler in layout.Fillers)
+        {
+            string theme = filler.StartX > 0 && filler.StartX - 1 < themes.Length
+                ? themes[filler.StartX - 1]
+                : (filler.StartX + filler.Width < themes.Length ? themes[filler.StartX + filler.Width] : LevelThemes.Inside);
+            for (int c = 0; c < filler.Width; c++)
+            {
+                int x = filler.StartX + c;
+                if (x >= 0 && x < themes.Length) themes[x] = theme;
+            }
+        }
+        return themes;
+    }
+
+    private static string ThemeForColumn(SegmentDef def, int localX)
+    {
+        if (def.Theme != LevelThemes.Transition) return def.Theme;
+        bool leftHalf = localX < def.Columns.Length / 2;
+        bool insideOnLeft = RoomTypes.InsideOnLeft(def.RoomType);
+        return insideOnLeft == leftHalf ? LevelThemes.Inside : LevelThemes.Outside;
+    }
+
+    private static bool HasCustomLight(Node node)
+    {
+        foreach (var child in node.GetChildren())
+        {
+            if (child is Light3D) return true;
+            if (HasCustomLight(child)) return true;
+        }
+        return false;
+    }
+
+    private void AddThemeLights(PlacedSegment placed)
+    {
+        if (_levelRoot == null) return;
+        float halfWidth = placed.Width * 0.5f;
+        float centerX = placed.StartX + halfWidth;
+        if (placed.Def.Theme == LevelThemes.Inside)
+        {
+            AddLocalLight(new Vector3(centerX, 2.4f, 0f), new Color("#ffd2a0"), 0.75f, Mathf.Max(5.5f, placed.Width * 0.8f));
+        }
+        else if (placed.Def.Theme == LevelThemes.Transition)
+        {
+            bool insideLeft = RoomTypes.InsideOnLeft(placed.Def.RoomType);
+            float insideX = placed.StartX + (insideLeft ? halfWidth * 0.5f : halfWidth * 1.5f);
+            float outsideX = placed.StartX + (insideLeft ? halfWidth * 1.5f : halfWidth * 0.5f);
+            AddLocalLight(new Vector3(insideX, 2.4f, 0f), new Color("#ffd2a0"), 0.65f, Mathf.Max(5f, halfWidth * 0.9f));
+            AddLocalLight(new Vector3(outsideX, 2.4f, 0f), new Color("#8fb0ff"), 0.6f, Mathf.Max(5f, halfWidth * 0.9f));
+        }
+    }
+
+    private void AddLocalLight(Vector3 position, Color color, float energy, float range)
+    {
+        _levelRoot!.AddChild(new OmniLight3D
+        {
+            Position = position,
+            LightColor = color,
+            LightEnergy = energy,
+            OmniRange = range,
+            ShadowEnabled = false
+        });
+    }
+
+    private void AddTile(int x, int y, Tile tile, string theme)
+    {
+        if (_levelRoot == null) return;
+        Vector3 position = CellPosition(x, y);
+        bool alternate = (x + y) % 2 == 0;
+        var colors = Palette(theme);
+        if (tile.IsFloor)
+        {
+            AddBox(_levelRoot, new Vector3(0.92f, 0.08f, 0.92f), position,
+                TileMaterial($"floor:{theme}:{alternate}", alternate ? colors.floorA : colors.floorB));
+            for (int layer = 0; layer < tile.Height; layer++)
+            {
+                AddBox(_levelRoot, new Vector3(0.84f, 0.18f, 0.84f), position + new Vector3(0f, 0.13f + layer * 0.18f, 0f),
+                    TileMaterial($"raised:{theme}:{alternate}", alternate ? colors.raisedA : colors.raisedB));
+            }
+        }
+        else if (tile.IsWall)
+        {
+            AddBox(_levelRoot, new Vector3(0.92f, 1.1f, 0.92f), position + new Vector3(0f, 0.51f, 0f),
+                TileMaterial($"wall:{theme}:{alternate}", alternate ? colors.wallA : colors.wallB));
+            for (int layer = 0; layer < tile.Height; layer++)
+            {
+                AddBox(_levelRoot, new Vector3(0.84f, 0.18f, 0.84f), position + new Vector3(0f, 1.15f + layer * 0.18f, 0f),
+                    TileMaterial($"raised:{theme}:{alternate}", alternate ? colors.raisedA : colors.raisedB));
             }
         }
     }
 
-    /// <summary>World position of a grid cell. Uses the current grid size.</summary>
+    // Grimdark stone: cool blue-grey floors with a clear checker, lighter blue-grey walls and a third colour for raised tops.
+    private static (Color floorA, Color floorB, Color wallA, Color wallB, Color raisedA, Color raisedB) Palette(string theme)
+    {
+        if (theme == LevelThemes.Outside)
+        {
+            return (new Color("#1f2b3f"), new Color("#162032"), new Color("#42597a"), new Color("#38506f"),
+                new Color("#6f8db5"), new Color("#5f7ca2"));
+        }
+        return (new Color("#28364e"), new Color("#1b2537"), new Color("#506480"), new Color("#445873"),
+            new Color("#a8864f"), new Color("#927345"));
+    }
+
+    /// <summary>Unshaded material for flat props.</summary>
+    private StandardMaterial3D Material(string key, Color color)
+    {
+        if (!_materials.TryGetValue(key, out var material))
+        {
+            material = new StandardMaterial3D
+            {
+                AlbedoColor = color,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+            };
+            _materials[key] = material;
+        }
+        return material;
+    }
+
+    /// <summary>Lit stone material, so wall fronts, wall tops and floor show different shading in the 3D view.</summary>
+    private StandardMaterial3D TileMaterial(string key, Color color)
+    {
+        if (!_materials.TryGetValue(key, out var material))
+        {
+            material = new StandardMaterial3D
+            {
+                AlbedoColor = color,
+                Roughness = 0.92f
+            };
+            _materials[key] = material;
+        }
+        return material;
+    }
+
+    private static void AddBox(Node3D parent, Vector3 size, Vector3 position, Material material)
+    {
+        parent.AddChild(new MeshInstance3D
+        {
+            Mesh = new BoxMesh { Size = size },
+            Position = position,
+            MaterialOverride = material
+        });
+    }
+
+    private Node3D CreateChestNode(int x, int y)
+    {
+        var root = new Node3D { Position = CellPosition(x, y) };
+        AddBox(root, new Vector3(0.62f, 0.32f, 0.46f), new Vector3(0f, 0.2f, 0f), Material("chest:wood", new Color("#6b4526")));
+        AddBox(root, new Vector3(0.66f, 0.14f, 0.5f), new Vector3(0f, 0.42f, 0f), Material("chest:lid", new Color("#d9a93f")));
+        AddBox(root, new Vector3(0.12f, 0.13f, 0.06f), new Vector3(0f, 0.33f, 0.25f), Material("chest:lock", new Color("#ffe08a")));
+        AddLabel(root, "Chest", 0.92f, new Color("#ffd98a"), 20);
+        return root;
+    }
+
+    /// <summary>
+    /// True when the centre of cell (x, y) is really drawn in the room viewport while the player stands
+    /// at playerX. It projects the cell through the actual Camera3D at the camera centre for that player
+    /// column; the rig only moves along x, so shifting the point by the rig difference gives that view.
+    /// </summary>
+    public bool IsCellOnScreen(int x, int y, int playerX)
+    {
+        if (_layout == null || _camera == null || _cameraRig == null) return true;
+        float rigShift = _layout.CameraCenterX(playerX) - _cameraRig.Position.X;
+        var point = CellScreenPoint(x, y) - new Vector3(rigShift, 0f, 0f);
+        if (_camera.IsPositionBehind(point)) return false;
+        var viewport = _camera.GetViewport();
+        if (viewport == null) return true;
+        Vector2 screen = _camera.UnprojectPosition(point);
+        return viewport.GetVisibleRect().HasPoint(screen);
+    }
+
+    /// <summary>World point at the centre of a cell that the on-screen test projects.</summary>
+    private Vector3 CellScreenPoint(int x, int y)
+    {
+        var cell = CellPosition(x, y);
+        cell.Y = LevelCamera.CellCentreHeight;
+        return cell;
+    }
+
+    /// <summary>World position of a grid cell on the whole level. Height is visual only.</summary>
     public Vector3 CellPosition(int x, int y)
     {
-        return new Vector3(x - (_gridWidth - 1) / 2f, 0f, y - (_gridHeight - 1) / 2f);
+        if (_layout == null) return Vector3.Zero;
+        return new Vector3(x, 0f, y - (_layout.BandHeight - 1) / 2f);
     }
 
     /// <summary>Updates the room view from a state. animate=true plays death fades and corpse pop-ins.</summary>
     public void Sync(GameState state, GameData data, Loc loc, bool animate = false)
     {
         if (!_built) BuildStatic();
-        if (_dynamic == null) return;
+        if (_dynamic == null || _layout == null) return;
 
-        _gridWidth = state.GridWidth;
-        _gridHeight = state.GridHeight;
-        if (_tilesRoot == null || _tilesW != state.GridWidth || _tilesH != state.GridHeight)
-            BuildTiles(state.GridWidth, state.GridHeight);
+        var player = state.Actors.FirstOrDefault(a => a.Kind == ActorKinds.Player);
+        bool hasPlayer = player != null;
+        if (player != null && _cameraRig != null && !_cameraPanning)
+            _cameraRig.Position = new Vector3(_layout.CameraCenterX(player.X), 0f, 0f);
         if (_camera != null && !_camera.Current) _camera.MakeCurrent();
 
         // Actors.
@@ -156,6 +412,7 @@ public partial class RoomView : Node3D
             }
             if (!node.IsMoving)
                 node.Root.Position = CellPosition(actor.X, actor.Y);
+            node.Root.Visible = !hasPlayer || actor.Kind == ActorKinds.Player || _layout.IsOnScreen(actor.X, actor.Y, player!.X);
             UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, actor.Hp, actor.MaxHp);
         }
         foreach (var id in _actors.Keys.ToList())
@@ -182,6 +439,7 @@ public partial class RoomView : Node3D
                 _corpses[corpse.Id] = node;
             }
             node.Root.Position = CellPosition(corpse.X, corpse.Y);
+            node.Root.Visible = !hasPlayer || _layout.IsOnScreen(corpse.X, corpse.Y, player!.X);
             UpdateHealthBar(node.HpFillMesh, node.HpFill, node.HpBarY, corpse.Hp, corpse.MaxHp);
         }
         foreach (var id in _corpses.Keys.ToList())
@@ -198,7 +456,7 @@ public partial class RoomView : Node3D
 
     private ActorNode CreateActorNode(ActorState actor, Loc loc, Vector3 position)
     {
-        var root = new Node3D { Position = position };
+        var root = new Node3D { Name = actor.Id, Position = position };
         var visual = new Node3D();
         root.AddChild(visual);
 
@@ -234,7 +492,8 @@ public partial class RoomView : Node3D
             Ring = ring,
             HpFillMesh = fillMesh,
             HpFill = fill,
-            HpBarY = 1.25f
+            HpBarY = 1.25f,
+            IsPlayer = isPlayer
         };
     }
 
@@ -283,11 +542,35 @@ public partial class RoomView : Node3D
         var from = node.Root.Position;
         if (from.DistanceTo(to) < 0.001f) return;
 
+        // The camera pans with the player's step instead of jumping ahead of the token.
+        // While it pans, it owns the rig: a Sync from another event must not snap it.
+        if (node.IsPlayer && _cameraRig != null)
+        {
+            if (_cameraPan != null && GodotObject.IsInstanceValid(_cameraPan)) _cameraPan.Kill();
+            _cameraPan = null;
+            _cameraPanning = false;
+            float cameraTo = _layout != null ? _layout.CameraCenterX(x) : 0f;
+            if (_layout != null && Mathf.Abs(cameraTo - _cameraRig.Position.X) > 0.001f)
+            {
+                _cameraPanning = true;
+                _cameraPan = _cameraRig.CreateTween();
+                _cameraPan.TweenProperty(_cameraRig, "position", new Vector3(cameraTo, 0f, 0f), duration)
+                    .SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.InOut);
+            }
+        }
+
         node.IsMoving = true;
         var tween = node.Root.CreateTween();
         tween.TweenProperty(node.Root, "position", to, duration).SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.InOut);
         await ToSignal(tween, Tween.SignalName.Finished);
         if (GodotObject.IsInstanceValid(node.Root)) node.Root.Position = to;
+        if (node.IsPlayer && _layout != null && _cameraRig != null)
+        {
+            if (_cameraPan != null && GodotObject.IsInstanceValid(_cameraPan)) _cameraPan.Kill();
+            _cameraPan = null;
+            _cameraRig.Position = new Vector3(_layout.CameraCenterX(x), 0f, 0f);
+            _cameraPanning = false;
+        }
         node.IsMoving = false;
     }
 
@@ -350,47 +633,53 @@ public partial class RoomView : Node3D
 
     // ---------------------------------------------------------------- helpers
 
+    /// <summary>Health bar background draw order. The fill uses a higher priority so it always draws on top.</summary>
+    private const int HealthBarBackPriority = 1;
+    private const int HealthBarFillPriority = 2;
+
     private static void AddHealthBar(Node3D parent, out QuadMesh fillMesh, out MeshInstance3D fill, Color fillColor, float y, int hp, int maxHp)
     {
-        const float width = 0.86f;
-        const float height = 0.13f;
+        const float width = 0.92f;
+        const float height = 0.16f;
         const float z = 0.02f;
 
         var bg = new MeshInstance3D
         {
             Mesh = new QuadMesh { Size = new Vector2(width, height) },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color("#070a10"),
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-                NoDepthTest = true
-            },
+            MaterialOverride = HealthBarMaterial(new Color("#070a10"), HealthBarBackPriority),
             Position = new Vector3(0, y, z)
         };
         parent.AddChild(bg);
 
-        fillMesh = new QuadMesh { Size = new Vector2(0.01f, height - 0.05f) };
+        fillMesh = new QuadMesh { Size = new Vector2(0.01f, height - 0.06f) };
         fill = new MeshInstance3D
         {
             Mesh = fillMesh,
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = fillColor,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-                NoDepthTest = true
-            },
+            MaterialOverride = HealthBarMaterial(fillColor, HealthBarFillPriority),
             Position = new Vector3(0, y, z + 0.02f)
         };
         parent.AddChild(fill);
         UpdateHealthBar(fillMesh, fill, y, hp, maxHp);
     }
 
+    /// <summary>
+    /// Billboard material for a health bar. It is in the transparent pass with no depth test, so the dark
+    /// background and the coloured fill draw over tokens, and the render priority keeps the fill on top.
+    /// </summary>
+    private static StandardMaterial3D HealthBarMaterial(Color color, int renderPriority) => new()
+    {
+        AlbedoColor = color,
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
+        NoDepthTest = true,
+        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        RenderPriority = renderPriority
+    };
+
     private static void UpdateHealthBar(QuadMesh fillMesh, MeshInstance3D fill, float y, int hp, int maxHp)
     {
-        const float maxFillWidth = 0.81f;
-        const float fillHeight = 0.08f;
+        const float maxFillWidth = 0.86f;
+        const float fillHeight = 0.10f;
         float ratio = maxHp <= 0 ? 0f : Mathf.Clamp((float)hp / maxHp, 0f, 1f);
         float w = maxFillWidth * ratio;
         fill.Visible = w > 0.001f;

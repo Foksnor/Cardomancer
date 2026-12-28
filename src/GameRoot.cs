@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Cardomancer.Core;
@@ -134,11 +135,11 @@ public partial class GameRoot : Control
         AddChild(bg);
 
         // Top: angled 3D test room in a SubViewport.
-        var svc = new SubViewportContainer { Position = new Vector2(0, 0), Size = new Vector2(1280, 412), Stretch = true, MouseFilter = MouseFilterEnum.Ignore };
+        var svc = new SubViewportContainer { Position = new Vector2(0, 0), Size = new Vector2(LevelCamera.RoomWidth, LevelCamera.RoomHeight), Stretch = true, MouseFilter = MouseFilterEnum.Ignore };
         AddChild(svc);
         _viewport = new SubViewport
         {
-            Size = new Vector2I(1280, 412),
+            Size = new Vector2I((int)LevelCamera.RoomWidth, LevelCamera.RoomHeight),
             OwnWorld3D = true,
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
             HandleInputLocally = false,
@@ -149,8 +150,8 @@ public partial class GameRoot : Control
         _viewport.AddChild(_room);
 
         // Divider and bottom 2D UI panel.
-        AddChild(new ColorRect { Color = new Color("#2c3a52"), Position = new Vector2(0, 412), Size = new Vector2(1280, 2), MouseFilter = MouseFilterEnum.Ignore });
-        AddChild(new ColorRect { Color = new Color("#121926"), Position = new Vector2(0, 414), Size = new Vector2(1280, 306), MouseFilter = MouseFilterEnum.Ignore });
+        AddChild(new ColorRect { Color = new Color("#2c3a52"), Position = new Vector2(0, LevelCamera.RoomHeight), Size = new Vector2(1280, 2), MouseFilter = MouseFilterEnum.Ignore });
+        AddChild(new ColorRect { Color = new Color("#121926"), Position = new Vector2(0, LevelCamera.RoomHeight + 2), Size = new Vector2(1280, 720 - LevelCamera.RoomHeight - 2), MouseFilter = MouseFilterEnum.Ignore });
 
         // HUD over the room.
         _hudLabel = new Label { Position = new Vector2(14, 8), Size = new Vector2(900, 26), MouseFilter = MouseFilterEnum.Ignore };
@@ -490,11 +491,34 @@ public partial class GameRoot : Control
         HideTooltip();
     }
 
+    private bool TryLoadLevel(string levelPath, out LoadedLevel? level)
+    {
+        level = LevelCatalog.Load(levelPath, _data, out string error);
+        if (level != null) return true;
+        _startError.Text = _loc.T("ui.level_failed", error);
+        return false;
+    }
+
+    private void ShowLevelLoadFailure()
+    {
+        _state = null;
+        _engine.SetLayout(null);
+        LockInput(false);
+        ShowStartOverlay();
+    }
+
     private async void StartNewRun()
     {
         if (_inputLocked) return;
+        if (!TryLoadLevel(LevelCatalog.TestLevelPath, out var level) || level == null)
+        {
+            ShowLevelLoadFailure();
+            return;
+        }
+        _startError.Text = "";
         ulong seed = (ulong)System.DateTime.UtcNow.Ticks ^ ((ulong)(uint)System.Guid.NewGuid().GetHashCode() << 32);
-        var state = _engine.NewGame(seed);
+        var state = _engine.NewLevelGame(level.Layout, seed);
+        _room.SetLevel(level.Layout, level.Scenes);
         HideOverlays();
         ClearLiftImmediate();
         _state = state;
@@ -529,6 +553,12 @@ public partial class GameRoot : Control
         try
         {
             var loaded = SaveSerializer.LoadFromFile(_savePath);
+            if (string.IsNullOrWhiteSpace(loaded.LevelId))
+                throw new InvalidDataException("The save file has no level id.");
+            if (!TryLoadLevel(LevelCatalog.PathForLevel(loaded.LevelId), out var level) || level == null)
+                return;
+            _engine.SetLayout(level.Layout);
+            _room.SetLevel(level.Layout, level.Scenes);
             _engine.StartNextTurnIfNeeded(loaded);
             _state = loaded;
             LockInput(false);
@@ -814,7 +844,7 @@ public partial class GameRoot : Control
             case "event.play_card":
             {
                 await CloseLiftAsync();
-                var actor = FindActorByName(before, Arg(ev, 0));
+                var actor = FindActorByName(before, _loc, Arg(ev, 0));
                 if (actor != null && actor.Kind == ActorKinds.Player && actor.Slots.Count > 0)
                 {
                     int slotIdx = ParseSlotNumber(ev, 2);
@@ -854,12 +884,12 @@ public partial class GameRoot : Control
             }
             case "event.damage":
             {
-                await PlayAttackAsync(before, Arg(ev, 0), Arg(ev, 2));
+                await PlayAttackAsync(before, ev);
                 break;
             }
             case "event.heal":
             {
-                var actor = FindActorByName(before, Arg(ev, 0));
+                var actor = FindEventActor(before, _loc, Arg(ev, 2), Arg(ev, 0));
                 if (actor != null)
                     await _room.FlashActorAsync(actor.Id, new Color("#7dffa8"), Anim.HealFlash);
                 else
@@ -868,7 +898,7 @@ public partial class GameRoot : Control
             }
             case "event.move":
             {
-                var mover = FindActorByName(before, Arg(ev, 0));
+                var mover = FindEventActor(before, _loc, Arg(ev, 3), Arg(ev, 0));
                 if (mover != null && int.TryParse(Arg(ev, 1), out int mx) && int.TryParse(Arg(ev, 2), out int my))
                     await _room.MoveActorAsync(mover.Id, mx, my, Anim.MovePerTile);
                 else
@@ -877,7 +907,7 @@ public partial class GameRoot : Control
             }
             case "event.enhance":
             {
-                var actor = FindActorByName(before, Arg(ev, 0));
+                var actor = FindActorByName(before, _loc, Arg(ev, 0));
                 if (actor != null && actor.Kind == ActorKinds.Player)
                 {
                     EnhancementType? type = ParseEnhancementName(Arg(ev, 2));
@@ -889,7 +919,7 @@ public partial class GameRoot : Control
             }
             case "event.discard_hand":
             {
-                var actor = FindActorByName(before, Arg(ev, 0));
+                var actor = FindActorByName(before, _loc, Arg(ev, 0));
                 if (actor != null && actor.Kind == ActorKinds.Player)
                 {
                     await PlayHandToDiscardAsync(before, after);
@@ -903,7 +933,7 @@ public partial class GameRoot : Control
             }
             case "event.discard_card":
             {
-                var actor = FindActorByName(before, Arg(ev, 0));
+                var actor = FindActorByName(before, _loc, Arg(ev, 0));
                 if (actor != null && actor.Kind == ActorKinds.Player)
                 {
                     await PlayHandToDiscardAsync(before, after);
@@ -954,11 +984,10 @@ public partial class GameRoot : Control
         SyncBoard(after, animate: true);
     }
 
-    private async Task PlayAttackAsync(GameState state, string sourceName, string victimName)
+    private async Task PlayAttackAsync(GameState state, GameEvent ev)
     {
-        var source = FindActorByName(state, sourceName);
-        var victimActor = FindActorByName(state, victimName);
-        var victimCorpse = victimActor == null ? FindCorpseByName(state, victimName) : null;
+        var source = FindEventActor(state, _loc, Arg(ev, 3), Arg(ev, 0));
+        ResolveDamageVictim(state, ev, out var victimActor, out var victimCorpse);
         Task lunge = Task.CompletedTask;
         Task flash = Task.CompletedTask;
 
@@ -995,8 +1024,7 @@ public partial class GameRoot : Control
 
             if (ev.Key == "event.act")
             {
-                var enemy = FindActorByName(enemyPhaseStart, Arg(ev, 0));
-                if (enemy != null) enemyId = enemy.Id;
+                enemyId = EnemyIdForAct(ev, enemyPhaseStart, _loc);
                 SyncBoard(display, animate: true);
                 await WaitSeconds(Anim.EventBeat * 0.5);
                 continue;
@@ -1010,8 +1038,9 @@ public partial class GameRoot : Control
             {
                 case "event.move":
                 {
-                    if (dispActor != null && int.TryParse(Arg(ev, 1), out int mx) && int.TryParse(Arg(ev, 2), out int my))
-                        await _room.MoveActorAsync(dispActor.Id, mx, my, Anim.MovePerTile);
+                    var mover = FindEventActor(display, _loc, Arg(ev, 3), Arg(ev, 0));
+                    if (mover != null && int.TryParse(Arg(ev, 1), out int mx) && int.TryParse(Arg(ev, 2), out int my))
+                        await _room.MoveActorAsync(mover.Id, mx, my, Anim.MovePerTile);
                     else
                         await WaitSeconds(Anim.MovePerTile);
                     CopyActor(snapActor, dispActor);
@@ -1020,9 +1049,7 @@ public partial class GameRoot : Control
                 }
                 case "event.damage":
                 {
-                    string victimName = Arg(ev, 2);
-                    var victimActor = FindActorByName(display, victimName);
-                    var victimCorpse = victimActor == null ? FindCorpseByName(display, victimName) : null;
+                    ResolveDamageVictim(display, ev, out var victimActor, out var victimCorpse);
                     if (dispActor != null)
                     {
                         Task lunge = Task.CompletedTask;
@@ -1060,9 +1087,10 @@ public partial class GameRoot : Control
                 }
                 case "event.heal":
                 {
+                    var healed = string.IsNullOrEmpty(Arg(ev, 2)) ? dispActor : FindActorById(display, Arg(ev, 2));
                     CopyActor(snapActor, dispActor);
-                    if (dispActor != null)
-                        await _room.FlashActorAsync(dispActor.Id, new Color("#7dffa8"), Anim.HealFlash);
+                    if (healed != null)
+                        await _room.FlashActorAsync(healed.Id, new Color("#7dffa8"), Anim.HealFlash);
                     SyncBoard(display, animate: true);
                     break;
                 }
@@ -1363,7 +1391,7 @@ public partial class GameRoot : Control
 
     private void PulseSlotFromEvent(GameState state, GameEvent ev, int slotArgIndex, EnhancementType? type, Color? colorOverride = null, float scaleAmount = 0.03f)
     {
-        var actor = FindActorByName(state, Arg(ev, 0));
+        var actor = FindActorByName(state, _loc, Arg(ev, 0));
         if (actor == null || actor.Kind != ActorKinds.Player) return;
         int idx = ParseSlotNumber(ev, slotArgIndex);
         if (idx < 0) return;
@@ -1371,19 +1399,74 @@ public partial class GameRoot : Control
         _slotViews[idx].Pulse(color, Anim.SlotPulse, scaleAmount);
     }
 
-    private ActorState? FindActorByName(GameState state, string localizedName)
+    /// <summary>
+    /// The id of the enemy an event.act belongs to. The event carries the id as the second argument.
+    /// A non-empty id is used alone, so a stale id gives no id. The display name is only a fallback
+    /// when the id is empty, and only when exactly one living enemy has that name.
+    /// </summary>
+    internal static string EnemyIdForAct(GameEvent actEvent, GameState state, Loc loc)
     {
-        if (string.IsNullOrEmpty(localizedName)) return null;
-        return state.Actors
-            .Where(a => _loc.T(a.NameKey) == localizedName)
-            .OrderByDescending(a => a.Alive)
-            .FirstOrDefault();
+        string id = Arg(actEvent, 1);
+        if (!string.IsNullOrEmpty(id))
+        {
+            var byId = state.Actors.FirstOrDefault(a => a.Id == id && a.Kind == ActorKinds.Enemy);
+            return byId?.Id ?? "";
+        }
+        string name = Arg(actEvent, 0);
+        if (string.IsNullOrEmpty(name)) return "";
+        var matches = state.Actors.Where(a => a.Kind == ActorKinds.Enemy && a.Alive && loc.T(a.NameKey) == name).ToList();
+        return matches.Count == 1 ? matches[0].Id : "";
     }
 
-    private CorpseState? FindCorpseByName(GameState state, string localizedName)
+    private static ActorState? FindActorById(GameState state, string id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        return state.Actors.FirstOrDefault(a => a.Id == id);
+    }
+
+    /// <summary>
+    /// Finds the actor an event points at. A non-empty id is used alone, so a stale id gives no actor.
+    /// The display name is only a fallback when the id is empty, and only when exactly one actor has that name.
+    /// </summary>
+    internal static ActorState? FindEventActor(GameState state, Loc loc, string id, string localizedName)
+    {
+        if (!string.IsNullOrEmpty(id)) return FindActorById(state, id);
+        return FindActorByName(state, loc, localizedName);
+    }
+
+    private CorpseState? FindCorpseById(GameState state, string id)
+    {
+        if (!int.TryParse(id, out int corpseId)) return null;
+        return state.Corpses.FirstOrDefault(c => c.Id == corpseId && c.Hp > 0);
+    }
+
+    /// <summary>
+    /// Finds a damage victim by the id the event carries: an actor id or a corpse id.
+    /// The victim name is only a fallback for events without an id, and only when it matches one actor or one corpse.
+    /// </summary>
+    private void ResolveDamageVictim(GameState state, GameEvent ev, out ActorState? actor, out CorpseState? corpse)
+    {
+        string victimId = Arg(ev, 4);
+        actor = FindActorById(state, victimId);
+        corpse = actor == null ? FindCorpseById(state, victimId) : null;
+        if (actor != null || corpse != null || !string.IsNullOrEmpty(victimId)) return;
+        string name = Arg(ev, 2);
+        actor = FindActorByName(state, _loc, name);
+        if (actor == null) corpse = FindCorpseByName(state, _loc, name);
+    }
+
+    private static ActorState? FindActorByName(GameState state, Loc loc, string localizedName)
     {
         if (string.IsNullOrEmpty(localizedName)) return null;
-        return state.Corpses.FirstOrDefault(c => c.Hp > 0 && _loc.T(c.NameKey) == localizedName);
+        var matches = state.Actors.Where(a => loc.T(a.NameKey) == localizedName).ToList();
+        return matches.Count == 1 ? matches[0] : null;
+    }
+
+    private static CorpseState? FindCorpseByName(GameState state, Loc loc, string localizedName)
+    {
+        if (string.IsNullOrEmpty(localizedName)) return null;
+        var matches = state.Corpses.Where(c => c.Hp > 0 && loc.T(c.NameKey) == localizedName).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     private static double Now => Time.GetTicksMsec() / 1000.0;

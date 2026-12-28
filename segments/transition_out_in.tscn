@@ -1,0 +1,17 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://src/SegmentScene.cs" id="1_seg"]
+
+[node name="TransitionOutIn" type="Node3D"]
+script = ExtResource("1_seg")
+SegmentId = "transition_out_in"
+RoomType = "transition_out_in"
+Theme = "Transition"
+EntryRows = PackedInt32Array(3)
+ExitRows = PackedInt32Array(2)
+Columns = PackedStringArray("W0 W0 F0 F0 W0 W0", "W0 F0 F0 F0 F0 W0", "W0 F0 F0 F0 F0 W0", "W0 F0 F0 F0 F2 W0", "W0 F0 F0 F0 F0 W0", "W0 F0 F0 F0 F0 W0", "W0 F0 F0 F0 F0 W0", "W0 W0 F0 W0 W0 W0")
+Markers = PackedStringArray()
+
+[node name="Visuals" type="Node3D" parent="."]
+
+[node name="Decorations" type="Node3D" parent="."]
