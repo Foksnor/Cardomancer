@@ -33,7 +33,6 @@ public partial class RoomView : Node3D
 
     private static readonly Color ActorIconColor = Colors.White;
     private static readonly Color CorpseIconColor = new(0.72f, 0.76f, 0.84f, 0.95f);
-    private const float CameraPanRate = 7f;
 
     // Orthographic camera tilted down at the row band. Its width is the level's view window.
     private static readonly Vector3 CameraLookTarget = new(0f, 0.52f, -0.42f);
@@ -46,8 +45,6 @@ public partial class RoomView : Node3D
     private LevelLayout? _layout;
     private IReadOnlyList<SegmentScene?> _segmentScenes = System.Array.Empty<SegmentScene?>();
     private bool _built;
-    private bool _snapCameraOnNextSync;
-    private float _cameraTargetX;
     private readonly Dictionary<string, StandardMaterial3D> _materials = new();
     private readonly Dictionary<string, ActorNode> _actors = new();
     private readonly Dictionary<int, CorpseNode> _corpses = new();
@@ -55,19 +52,6 @@ public partial class RoomView : Node3D
     public override void _Ready()
     {
         BuildStatic();
-    }
-
-    public override void _Process(double delta)
-    {
-        if (_cameraRig == null) return;
-        float x = _cameraRig.Position.X;
-        if (Mathf.Abs(x - _cameraTargetX) < 0.002f)
-        {
-            _cameraRig.Position = new Vector3(_cameraTargetX, 0f, 0f);
-            return;
-        }
-        float t = 1f - Mathf.Exp(-(float)delta * CameraPanRate);
-        _cameraRig.Position = new Vector3(Mathf.Lerp(x, _cameraTargetX, t), 0f, 0f);
     }
 
     private void BuildStatic()
@@ -131,9 +115,7 @@ public partial class RoomView : Node3D
         if (_dynamic != null) MoveChild(_levelRoot, _dynamic.GetIndex());
         BuildLevelVisuals();
 
-        _cameraTargetX = layout.CameraCenterX(layout.StartX);
-        _snapCameraOnNextSync = true;
-        if (_cameraRig != null) _cameraRig.Position = new Vector3(_cameraTargetX, 0f, 0f);
+        if (_cameraRig != null) _cameraRig.Position = new Vector3(layout.CameraCenterX(layout.StartX), 0f, 0f);
     }
 
     private void ClearDynamicNodes()
@@ -360,13 +342,8 @@ public partial class RoomView : Node3D
 
         var player = state.Actors.FirstOrDefault(a => a.Kind == ActorKinds.Player);
         bool hasPlayer = player != null;
-        if (player != null)
-        {
-            _cameraTargetX = _layout.CameraCenterX(player.X);
-            if (_snapCameraOnNextSync && _cameraRig != null)
-                _cameraRig.Position = new Vector3(_cameraTargetX, 0f, 0f);
-        }
-        _snapCameraOnNextSync = false;
+        if (player != null && _cameraRig != null)
+            _cameraRig.Position = new Vector3(_layout.CameraCenterX(player.X), 0f, 0f);
         if (_camera != null && !_camera.Current) _camera.MakeCurrent();
 
         // Actors.
@@ -511,8 +488,8 @@ public partial class RoomView : Node3D
         if (!_actors.TryGetValue(actorId, out var node)) return;
         var to = CellPosition(x, y);
         var from = node.Root.Position;
-        if (node.IsPlayer && _layout != null)
-            _cameraTargetX = _layout.CameraCenterX(x);
+        if (node.IsPlayer && _layout != null && _cameraRig != null)
+            _cameraRig.Position = new Vector3(_layout.CameraCenterX(x), 0f, 0f);
         if (from.DistanceTo(to) < 0.001f) return;
 
         node.IsMoving = true;
