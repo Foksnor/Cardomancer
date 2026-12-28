@@ -65,16 +65,16 @@ public partial class RoomView : Node3D
             BackgroundColor = new Color("#0a0e15"),
             AmbientLightSource = Godot.Environment.AmbientSource.Color,
             AmbientLightColor = new Color("#c9d4e6"),
-            AmbientLightEnergy = 0.85f
+            AmbientLightEnergy = 0.55f
         };
         AddChild(new WorldEnvironment { Environment = env });
 
-        // Global cool moonlight. Inside segments add warm local lights on top of it.
+        // Global cool moonlight. Inside segments add a warm torch accent on top of it.
         var light = new DirectionalLight3D
         {
             RotationDegrees = new Vector3(-52, -32, 0),
-            LightEnergy = 0.6f,
-            LightColor = new Color("#b9c9ff"),
+            LightEnergy = 0.85f,
+            LightColor = new Color("#d0e0ff"),
             ShadowEnabled = false
         };
         AddChild(light);
@@ -235,15 +235,15 @@ public partial class RoomView : Node3D
         float centerX = placed.StartX + halfWidth;
         if (placed.Def.Theme == LevelThemes.Inside)
         {
-            AddLocalLight(new Vector3(centerX, 2.2f, 0f), new Color("#ffd0a0"), 2.2f, Mathf.Max(6f, placed.Width * 0.8f));
+            AddLocalLight(new Vector3(centerX, 2.4f, 0f), new Color("#ffd2a0"), 0.75f, Mathf.Max(5.5f, placed.Width * 0.8f));
         }
         else if (placed.Def.Theme == LevelThemes.Transition)
         {
             bool insideLeft = RoomTypes.InsideOnLeft(placed.Def.RoomType);
             float insideX = placed.StartX + (insideLeft ? halfWidth * 0.5f : halfWidth * 1.5f);
             float outsideX = placed.StartX + (insideLeft ? halfWidth * 1.5f : halfWidth * 0.5f);
-            AddLocalLight(new Vector3(insideX, 2.2f, 0f), new Color("#ffd0a0"), 2.1f, Mathf.Max(5f, halfWidth * 0.9f));
-            AddLocalLight(new Vector3(outsideX, 2.2f, 0f), new Color("#8fb0ff"), 1.2f, Mathf.Max(5f, halfWidth * 0.9f));
+            AddLocalLight(new Vector3(insideX, 2.4f, 0f), new Color("#ffd2a0"), 0.65f, Mathf.Max(5f, halfWidth * 0.9f));
+            AddLocalLight(new Vector3(outsideX, 2.4f, 0f), new Color("#8fb0ff"), 0.6f, Mathf.Max(5f, halfWidth * 0.9f));
         }
     }
 
@@ -268,36 +268,38 @@ public partial class RoomView : Node3D
         if (tile.IsFloor)
         {
             AddBox(_levelRoot, new Vector3(0.92f, 0.08f, 0.92f), position,
-                Material($"floor:{theme}:{alternate}", alternate ? colors.floorA : colors.floorB));
+                TileMaterial($"floor:{theme}:{alternate}", alternate ? colors.floorA : colors.floorB));
             for (int layer = 0; layer < tile.Height; layer++)
             {
                 AddBox(_levelRoot, new Vector3(0.84f, 0.18f, 0.84f), position + new Vector3(0f, 0.13f + layer * 0.18f, 0f),
-                    Material($"raised:{theme}:{alternate}", alternate ? colors.raisedA : colors.raisedB));
+                    TileMaterial($"raised:{theme}:{alternate}", alternate ? colors.raisedA : colors.raisedB));
             }
         }
         else if (tile.IsWall)
         {
             AddBox(_levelRoot, new Vector3(0.92f, 1.1f, 0.92f), position + new Vector3(0f, 0.51f, 0f),
-                Material($"wall:{theme}:{alternate}", alternate ? colors.wallA : colors.wallB));
+                TileMaterial($"wall:{theme}:{alternate}", alternate ? colors.wallA : colors.wallB));
             for (int layer = 0; layer < tile.Height; layer++)
             {
                 AddBox(_levelRoot, new Vector3(0.84f, 0.18f, 0.84f), position + new Vector3(0f, 1.15f + layer * 0.18f, 0f),
-                    Material($"raised:{theme}:{alternate}", alternate ? colors.raisedA : colors.raisedB));
+                    TileMaterial($"raised:{theme}:{alternate}", alternate ? colors.raisedA : colors.raisedB));
             }
         }
     }
 
+    // Grimdark stone: cool blue-grey floors with a clear checker, lighter blue-grey walls and a third colour for raised tops.
     private static (Color floorA, Color floorB, Color wallA, Color wallB, Color raisedA, Color raisedB) Palette(string theme)
     {
         if (theme == LevelThemes.Outside)
         {
-            return (new Color("#232d40"), new Color("#1c2535"), new Color("#31425e"), new Color("#2a3a52"),
-                new Color("#3d5270"), new Color("#354863"));
+            return (new Color("#1f2b3f"), new Color("#162032"), new Color("#42597a"), new Color("#38506f"),
+                new Color("#6f8db5"), new Color("#5f7ca2"));
         }
-        return (new Color("#3b2e28"), new Color("#332720"), new Color("#4a3830"), new Color("#423029"),
-            new Color("#6a5140"), new Color("#5e4738"));
+        return (new Color("#28364e"), new Color("#1b2537"), new Color("#506480"), new Color("#445873"),
+            new Color("#a8864f"), new Color("#927345"));
     }
 
+    /// <summary>Unshaded material for flat props.</summary>
     private StandardMaterial3D Material(string key, Color color)
     {
         if (!_materials.TryGetValue(key, out var material))
@@ -306,6 +308,21 @@ public partial class RoomView : Node3D
             {
                 AlbedoColor = color,
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+            };
+            _materials[key] = material;
+        }
+        return material;
+    }
+
+    /// <summary>Lit stone material, so wall fronts, wall tops and floor show different shading in the 3D view.</summary>
+    private StandardMaterial3D TileMaterial(string key, Color color)
+    {
+        if (!_materials.TryGetValue(key, out var material))
+        {
+            material = new StandardMaterial3D
+            {
+                AlbedoColor = color,
+                Roughness = 0.92f
             };
             _materials[key] = material;
         }
