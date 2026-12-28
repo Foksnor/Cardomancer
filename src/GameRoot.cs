@@ -1401,12 +1401,17 @@ public partial class GameRoot : Control
 
     /// <summary>
     /// The id of the enemy an event.act belongs to. The event carries the id as the second argument.
-    /// The display name is only a fallback, and only when exactly one living enemy has that name.
+    /// A non-empty id is used alone, so a stale id gives no id. The display name is only a fallback
+    /// when the id is empty, and only when exactly one living enemy has that name.
     /// </summary>
     internal static string EnemyIdForAct(GameEvent actEvent, GameState state, Loc loc)
     {
-        var byId = state.Actors.FirstOrDefault(a => a.Id == Arg(actEvent, 1) && a.Kind == ActorKinds.Enemy);
-        if (byId != null) return byId.Id;
+        string id = Arg(actEvent, 1);
+        if (!string.IsNullOrEmpty(id))
+        {
+            var byId = state.Actors.FirstOrDefault(a => a.Id == id && a.Kind == ActorKinds.Enemy);
+            return byId?.Id ?? "";
+        }
         string name = Arg(actEvent, 0);
         if (string.IsNullOrEmpty(name)) return "";
         var matches = state.Actors.Where(a => a.Kind == ActorKinds.Enemy && a.Alive && loc.T(a.NameKey) == name).ToList();

@@ -149,6 +149,19 @@ public partial class ViewChecks : Node
         Check(GameRoot.FindEventActor(state, loc, "", loc.T(player.NameKey)) == player,
             "an empty event actor id falls back to the unique name");
 
+        // An event.act with a stale non-empty id gives no enemy id, even when one living enemy has that name.
+        var actEnemy = state.Actors.First(a => a.Kind == ActorKinds.Enemy);
+        var actState = SaveSerializer.Clone(state);
+        string actName = loc.T(actEnemy.NameKey);
+        foreach (var other in actState.Actors.Where(a => a.Kind == ActorKinds.Enemy && loc.T(a.NameKey) == actName && a.Id != actEnemy.Id))
+            other.Alive = false;
+        Check(GameRoot.EnemyIdForAct(new GameEvent("event.act", actName, actEnemy.Id), actState, loc) == actEnemy.Id,
+            "an act event id finds its enemy");
+        Check(GameRoot.EnemyIdForAct(new GameEvent("event.act", actName, "stale_id"), actState, loc) == "",
+            "a stale act event id gives no enemy id instead of a same-name enemy");
+        Check(GameRoot.EnemyIdForAct(new GameEvent("event.act", actName, ""), actState, loc) == actEnemy.Id,
+            "an empty act event id falls back to the unique living enemy name");
+
         // Direct projection with the real Camera3D at the camera centre for a player column.
         bool Projected(int playerX, int x, int y)
         {
