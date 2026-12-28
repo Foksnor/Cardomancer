@@ -54,6 +54,7 @@ internal static class Program
         Run("level game setup and walkability", LevelGameSetupAndWalking);
         Run("level camera and off-screen enemies", LevelCameraAndEnemyGating);
         Run("level corpses follow the camera window", LevelCorpseWindow);
+        Run("level ends at the exit column", LevelEndCondition);
         Run("level test flow placement", LevelTestFlowPlacement);
 
         Console.WriteLine();
@@ -1912,6 +1913,63 @@ internal static class Program
         Eq(s.Corpses.Count, 1, "on-window corpse is destroyed and the off-window one stays");
         Assert(events2.Any(ev => ev.Key == "event.corpse_destroyed"), "on-window corpse has a destroy event");
         Eq(e.X, 23, "the off-window enemy still does not move");
+    }
+
+    private static void LevelEndCondition()
+    {
+        // A level without any enemy markers is walked to its exit column and won there.
+        var emptyHall = Hall("empty_hall", RoomTypes.CombatInside, 6, 2);
+        var emptyLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "empty_hall")), emptyHall);
+        Assert(emptyLayout.IsValid, "empty hall is valid: " + string.Join(" ", emptyLayout.Errors));
+        Eq(emptyLayout.ExitX, 5, "exit column is the last column");
+        Assert(emptyLayout.Markers.Count == 0, "empty hall has no markers");
+
+        var engine = Engine;
+        var s = engine.NewLevelGame(emptyLayout, 404);
+        var p = PlayerOf(s);
+        Eq(p.X, 0, "player starts at the first column");
+        for (int step = 1; step < emptyLayout.ExitX; step++)
+        {
+            EquipOnly(s, p, "move_forward", out _);
+            var events = new List<GameEvent>();
+            engine.EndTurn(s, events);
+            Eq(p.X, step, $"forward step {step}");
+            Assert(s.Phase == Phases.RoundComplete, $"level without enemies does not end before the exit column (step {step})");
+            Assert(!events.Any(ev => ev.Key == "event.win"), $"no win event before the exit column (step {step})");
+            engine.StartNextTurn(s);
+        }
+        var lastEvents = new List<GameEvent>();
+        EquipOnly(s, p, "move_forward", out _);
+        engine.EndTurn(s, lastEvents);
+        Eq(p.X, emptyLayout.ExitX, "player stands on the exit column");
+        Eq(s.Phase, Phases.Won, "level is won on the exit column with no enemies");
+        Assert(lastEvents.Any(ev => ev.Key == "event.win"), "win event on the exit column");
+
+        // A living enemy does not stop the level from ending at the exit column.
+        var twoRowRows = new[]
+        {
+            "EEEEEE",
+            "EEEEEE",
+            "......",
+            "......",
+            "EEEEEE",
+            "EEEEEE"
+        };
+        var twoRow = MakeSegment("two_row_hall", RoomTypes.CombatInside, twoRowRows, new[] { 2 }, new[] { 2 }, "ghoul@1,3");
+        var twoRowLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "two_row_hall")), twoRow);
+        Assert(twoRowLayout.IsValid, "two-row hall is valid: " + string.Join(" ", twoRowLayout.Errors));
+        var walkEngine = Engine;
+        var walk = walkEngine.NewLevelGame(twoRowLayout, 505);
+        var wp = PlayerOf(walk);
+        for (int step = 1; step <= twoRowLayout.ExitX; step++)
+        {
+            EquipOnly(walk, wp, "move_forward", out _);
+            walkEngine.EndTurn(walk);
+            if (step < twoRowLayout.ExitX) walkEngine.StartNextTurn(walk);
+        }
+        Eq(wp.X, twoRowLayout.ExitX, "player reaches the exit column past the ghoul");
+        Eq(walk.Phase, Phases.Won, "level is won on the exit column even with a living enemy");
+        Assert(walk.Actors.Any(a => a.Kind == ActorKinds.Enemy && a.Alive), "enemy is still alive when the level ends");
     }
 
     private static void LevelTestFlowPlacement()

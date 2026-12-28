@@ -348,7 +348,7 @@ public sealed class GameEngine
             Emit(s, events, new GameEvent("event.lost"));
             return;
         }
-        if (!AnyLivingEnemies(s))
+        if (HasWon(s, player))
         {
             Win(s, events);
             return;
@@ -368,12 +368,14 @@ public sealed class GameEngine
             Emit(s, events, new GameEvent("event.lost"));
             return;
         }
-        if (!AnyLivingEnemies(s))
-        {
-            Win(s, events);
-            return;
-        }
         s.Phase = Phases.RoundComplete;
+    }
+
+    /// <summary>A level is won on its exit column. The old test room is won when no enemy is left.</summary>
+    private bool HasWon(GameState s, ActorState player)
+    {
+        if (Layout != null) return Layout.AtExit(player.X);
+        return !AnyLivingEnemies(s);
     }
 
     /// <summary>Runs End Turn and the next turn draw on a deep copy (including random state).</summary>

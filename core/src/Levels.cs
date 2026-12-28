@@ -357,6 +357,11 @@ public sealed class LevelLayout
 
     public bool IsFloor(int x, int y) => TileAt(x, y).IsFloor;
 
+    /// <summary>The last column of the level, where the final segment ends.</summary>
+    public int ExitX => Width - 1;
+
+    public bool AtExit(int x) => Width > 0 && x >= ExitX;
+
     public int VisibleLeft(int playerX) => LevelRules.VisibleLeft(playerX, Width, ViewWidth);
 
     public bool IsOnScreen(int x, int playerX) => LevelRules.IsOnScreen(x, playerX, Width, ViewWidth);
