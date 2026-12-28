@@ -1498,8 +1498,10 @@ internal static class Program
         Assert(SegmentGrid.TryParseTile("F12", out var tall) && tall.Height == 12, "height can be more than one digit");
         Assert(SegmentGrid.TryParseTile("W3", out var wall) && wall.IsWall && wall.Height == 3, "W3 is a raised wall");
         Assert(SegmentGrid.TryParseTile("E0", out var empty) && empty.IsEmpty, "E0 is empty");
-        foreach (string bad in new[] { "", "X0", "F", "F-1", "F1a", "F 1" })
+        Assert(SegmentGrid.TryParseTile("F20", out var tallest) && tallest.Height == SegmentGrid.MaxTileHeight, "F20 is the highest allowed height");
+        foreach (string bad in new[] { "", "X0", "F", "F-1", "F1a", "F 1", "F21", "F99999", "E1", "E5", "W21" })
             Assert(!SegmentGrid.TryParseTile(bad, out _), $"bad tile token '{bad}' must fail");
+        Assert(!SegmentGrid.TryParseColumn("E0 E5 F0 F0 F0 F0", LevelBandHeight, out _, out _), "E5 in a column is rejected, not turned into E0");
         Eq(SegmentGrid.FormatTile(raised), "F2", "tile format");
         Eq(SegmentGrid.FormatTile(wall), "W3", "wall format");
         Eq(SegmentGrid.FormatTile(Tile.Empty), "E0", "empty format");
@@ -1646,6 +1648,41 @@ internal static class Program
         Assert(!noPadding.IsValid, "no seam row with padding 0 is invalid");
         Assert(noPadding.Errors.Any(e => e.Contains("no seam row") && e.Contains("padding")), "padding 0 error tells the author what to change");
         Eq(noPadding.Fillers.Count, 0, "no filler is added when padding is 0");
+
+        // The core shift range helper matches placement rules.
+        Assert(LevelLayoutBuilder.TryGetShiftRange(fullRoom, LevelBandHeight, out int fullMin, out int fullMax), "full room has a shift range");
+        Eq(fullMin, 0, "full room minimum shift");
+        Eq(fullMax, 0, "full room maximum shift");
+        Assert(LevelLayoutBuilder.TryGetShiftRange(shiftable, LevelBandHeight, out int shiftMin, out int shiftMax), "shiftable room has a shift range");
+        Eq(shiftMin, -1, "shiftable room minimum shift");
+        Eq(shiftMax, 1, "shiftable room maximum shift");
+
+        // A missing middle slot is blamed on itself and does not reset later slots to column 0.
+        var gapC = Hall("gap_c", RoomTypes.CombatInside, 4, 2);
+        var missingMiddle = BuildLayout(LevelWith(
+            Slot(RoomTypes.CombatInside, "gap_a"),
+            Slot(RoomTypes.CombatInside, "not_there"),
+            Slot(RoomTypes.CombatInside, "gap_c")), gapA, gapC);
+        Assert(!missingMiddle.IsValid, "a level with a missing segment is invalid");
+        Assert(missingMiddle.Errors.Any(e => e.StartsWith("Slot 2") && e.Contains("not placed")), "the missing slot is blamed on itself");
+        Assert(!missingMiddle.Errors.Any(e => e.Contains("previous segment")), "the missing slot does not blame the previous segment");
+        Eq(missingMiddle.Segments.Count, 2, "the slots around the missing one are placed");
+        Eq(missingMiddle.Segments[1].SlotIndex, 2, "the third slot keeps its own index");
+        Eq(missingMiddle.Segments[1].StartX, gapA.Width, "the third slot starts after the first slot, not at column 0");
+        Assert(missingMiddle.Segments.Zip(missingMiddle.Segments.Skip(1), (a, b) => b.StartX >= a.EndX).All(ok => ok), "placed slots never overlap after a missing slot");
+
+        // An unreadable segment (bad tile token) is handled the same way.
+        var badTokens = gapA.Clone();
+        badTokens.Id = "gap_bad";
+        badTokens.Columns[1] = "F0 F0 Q0 F0 F0 F0";
+        var unreadableMiddle = BuildLayout(LevelWith(
+            Slot(RoomTypes.CombatInside, "gap_a"),
+            Slot(RoomTypes.CombatInside, "gap_bad"),
+            Slot(RoomTypes.CombatInside, "gap_c")), gapA, badTokens, gapC);
+        Assert(!unreadableMiddle.IsValid && unreadableMiddle.Errors.Any(e => e.Contains("column 1") && e.Contains("Q0")), "bad tile token names the column and token");
+        Assert(unreadableMiddle.Errors.Any(e => e.StartsWith("Slot 2") && e.Contains("not placed")), "the unreadable slot is blamed on itself");
+        Eq(unreadableMiddle.Segments.Count, 2, "the slots around the unreadable one are placed");
+        Eq(unreadableMiddle.Segments[1].StartX, gapA.Width, "the third slot starts after the first slot when the middle one is unreadable");
     }
 
     private static void LevelMarkerRules()

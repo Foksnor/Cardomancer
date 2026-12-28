@@ -73,6 +73,9 @@ public sealed class MarkerDef
 /// <summary>Parsing and formatting for the hand-editable tokens in a segment scene.</summary>
 public static class SegmentGrid
 {
+    /// <summary>Highest tile height a token may ask for. One box is drawn per height step.</summary>
+    public const int MaxTileHeight = 20;
+
     public static bool TryParseTile(string token, out Tile tile)
     {
         tile = Tile.Empty;
@@ -88,8 +91,9 @@ public static class SegmentGrid
         string heightText = token[1..];
         if (heightText.Length == 0 || !heightText.All(char.IsAsciiDigit)) return false;
         if (!int.TryParse(heightText, NumberStyles.None, CultureInfo.InvariantCulture, out int height)) return false;
-        if (height < 0) return false;
-        tile = new Tile(kind, kind == TileKind.Empty ? 0 : height);
+        if (height > MaxTileHeight) return false;
+        if (kind == TileKind.Empty && height != 0) return false;
+        tile = new Tile(kind, height);
         return true;
     }
 
@@ -120,7 +124,7 @@ public static class SegmentGrid
         {
             if (!TryParseTile(tokens[y], out parsed[y]))
             {
-                error = $"bad token '{tokens[y]}' at row {y} (use E0, F0, W0, F2, ...)";
+                error = $"bad token '{tokens[y]}' at row {y} (use E0, F0, W0 or F2; height is 0..{MaxTileHeight} and E only takes E0)";
                 return false;
             }
         }
@@ -164,15 +168,7 @@ public static class SegmentGrid
 
     public static string FormatMarker(MarkerDef marker) => marker.ToString();
 
-    public static bool IsValidMarkerKind(string kind)
-    {
-        if (string.IsNullOrEmpty(kind)) return false;
-        foreach (char c in kind)
-        {
-            if (!(char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_')) return false;
-        }
-        return true;
-    }
+    public static bool IsValidMarkerKind(string kind) => LevelFiles.IsValidId(kind);
 }
 
 public sealed class SegmentDef
@@ -186,6 +182,20 @@ public sealed class SegmentDef
     public string[] Markers { get; set; } = Array.Empty<string>();
 
     public int Width => Columns.Length;
+
+    public SegmentDef Clone()
+    {
+        return new SegmentDef
+        {
+            Id = Id,
+            RoomType = RoomType,
+            Theme = Theme,
+            EntryRows = (int[])EntryRows.Clone(),
+            ExitRows = (int[])ExitRows.Clone(),
+            Columns = (string[])Columns.Clone(),
+            Markers = (string[])Markers.Clone()
+        };
+    }
 
     /// <summary>Makes a ready-to-edit rectangular room: walls on top and bottom, floor inside, seams on row 2.</summary>
     public static SegmentDef CreateRoom(string id, string roomType, int width = 8, int bandHeight = 6)
@@ -223,7 +233,9 @@ public sealed class LevelSlotDef
 {
     public string Type { get; set; } = "";
     public string Segment { get; set; } = "";
+    /// <summary>Authoring only: the builder keeps this scene when it rerolls the slot. The game loads Segment.</summary>
     public bool Fixed { get; set; }
+    /// <summary>Authoring only: the builder uses it to pick a segment for a random slot. The game loads Segment.</summary>
     public long Seed { get; set; }
     public int Shift { get; set; }
     public int Padding { get; set; } = 2;
@@ -259,6 +271,17 @@ public static class LevelFiles
     public static string Serialize(LevelDef level) => JsonSerializer.Serialize(level, JsonOptions);
 
     public static string SegmentPath(string id) => $"res://segments/{id}.tscn";
+
+    /// <summary>True for a non-empty id of lowercase letters, digits and _ (segment ids and marker names).</summary>
+    public static bool IsValidId(string? id)
+    {
+        if (string.IsNullOrEmpty(id)) return false;
+        foreach (char c in id)
+        {
+            if (!(char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_')) return false;
+        }
+        return true;
+    }
 
     public static string SegmentId(string path)
     {
@@ -413,9 +436,12 @@ public static class LevelLayoutBuilder
         IReadOnlyCollection<string> enemyTemplateNames)
     {
         var layout = new LevelLayout { LevelId = level.Id, BandHeight = bandHeight, ViewWidth = viewWidth };
-        if (bandHeight <= 0) layout.Errors.Add("The visible depth band must have at least one row.");
+        if (bandHeight <= 0)
+        {
+            layout.Errors.Add("The visible depth band must have at least one row.");
+            return layout;
+        }
         if (viewWidth <= 0) layout.Errors.Add("The camera view width must be at least one column.");
-        if (bandHeight <= 0) return layout;
         if (level.Slots.Count == 0)
         {
             layout.Errors.Add("Level has no slots. Add at least one slot.");
@@ -453,8 +479,31 @@ public static class LevelLayoutBuilder
             return parsed;
         }
         parsed.Def = def;
-        string label = $"{prefix} ({SegmentFiles.IdOf(slot.Segment)})";
+        string label = $"{prefix} ({LevelFiles.SegmentId(slot.Segment)})";
 
+        ValidateRoomAndPadding(slot, def, label, errors);
+        if (def.Columns.Length == 0)
+        {
+            errors.Add($"{label}: segment has no columns.");
+            return parsed;
+        }
+
+        parsed.Columns = ParseColumns(def, label, bandHeight, errors, out bool tokensOk);
+        var entryRows = def.EntryRows.Distinct().OrderBy(r => r).ToList();
+        var exitRows = def.ExitRows.Distinct().OrderBy(r => r).ToList();
+        ValidateSeamRows(label, bandHeight, parsed.Columns, entryRows, exitRows, errors);
+        parsed.Markers = ParseMarkers(def, label, bandHeight, parsed.Columns, errors);
+        ValidateShift(slot, def, label, bandHeight, errors);
+
+        if (tokensOk && entryRows.Count > 0 && exitRows.Count > 0 && !HasEntryExitPath(parsed.Columns, bandHeight, entryRows, exitRows))
+            errors.Add($"{label}: there is no floor path from an entry row to an exit row.");
+
+        parsed.Usable = tokensOk;
+        return parsed;
+    }
+
+    private static void ValidateRoomAndPadding(LevelSlotDef slot, SegmentDef def, string label, List<string> errors)
+    {
         if (!RoomTypes.IsKnown(def.RoomType))
             errors.Add($"{label}: room type '{def.RoomType}' is unknown.");
         else if (slot.Type != def.RoomType)
@@ -464,15 +513,12 @@ public static class LevelLayoutBuilder
             errors.Add($"{label}: theme '{def.Theme}' must be '{expectedTheme}' for room type '{def.RoomType}'.");
         if (slot.Padding < 0)
             errors.Add($"{label}: padding must be 0 or higher.");
+    }
 
-        if (def.Columns.Length == 0)
-        {
-            errors.Add($"{label}: segment has no columns.");
-            return parsed;
-        }
-
+    private static Tile[][] ParseColumns(SegmentDef def, string label, int bandHeight, List<string> errors, out bool tokensOk)
+    {
         var columns = new Tile[def.Columns.Length][];
-        bool tokensOk = true;
+        tokensOk = true;
         for (int x = 0; x < def.Columns.Length; x++)
         {
             if (!SegmentGrid.TryParseColumn(def.Columns[x], bandHeight, out columns[x], out string? error))
@@ -482,10 +528,11 @@ public static class LevelLayoutBuilder
                 tokensOk = false;
             }
         }
-        parsed.Columns = columns;
+        return columns;
+    }
 
-        var entryRows = def.EntryRows.Distinct().OrderBy(r => r).ToList();
-        var exitRows = def.ExitRows.Distinct().OrderBy(r => r).ToList();
+    private static void ValidateSeamRows(string label, int bandHeight, Tile[][] columns, List<int> entryRows, List<int> exitRows, List<string> errors)
+    {
         if (entryRows.Count == 0) errors.Add($"{label}: mark at least one entry row.");
         if (exitRows.Count == 0) errors.Add($"{label}: mark at least one exit row.");
         int width = columns.Length;
@@ -499,7 +546,12 @@ public static class LevelLayoutBuilder
             if (row < 0 || row >= bandHeight) errors.Add($"{label}: exit row {row} is outside rows 0..{bandHeight - 1}.");
             else if (!columns[width - 1][row].IsFloor) errors.Add($"{label}: exit row {row} is not a floor cell in the exit column.");
         }
+    }
 
+    private static List<MarkerDef> ParseMarkers(SegmentDef def, string label, int bandHeight, Tile[][] columns, List<string> errors)
+    {
+        var markers = new List<MarkerDef>();
+        int width = columns.Length;
         foreach (string markerText in def.Markers)
         {
             if (!SegmentGrid.TryParseMarker(markerText, out var marker, out string? error))
@@ -517,29 +569,50 @@ public static class LevelLayoutBuilder
                 errors.Add($"{label}: marker '{marker}' is not on a floor cell.");
                 continue;
             }
-            parsed.Markers.Add(marker);
+            markers.Add(marker);
         }
-
-        var (minShift, maxShift) = ShiftRange(columns, parsed.Markers, bandHeight);
-        if (slot.Shift < minShift || slot.Shift > maxShift)
-        {
-            string range = minShift <= maxShift ? $"{minShift} to {maxShift}" : "none";
-            errors.Add($"{label}: shift {slot.Shift} pushes a tile out of visible rows 0..{bandHeight - 1}. Allowed shift: {range}.");
-        }
-        else if (!entryRows.Any(r => r + slot.Shift >= 0 && r + slot.Shift < bandHeight) ||
-                 !exitRows.Any(r => r + slot.Shift >= 0 && r + slot.Shift < bandHeight))
-        {
-            errors.Add($"{label}: shift {slot.Shift} moves every entry or exit row out of the visible band.");
-        }
-
-        if (tokensOk && entryRows.Count > 0 && exitRows.Count > 0 && !HasEntryExitPath(columns, bandHeight, entryRows, exitRows))
-            errors.Add($"{label}: there is no floor path from an entry row to an exit row.");
-
-        parsed.Usable = tokensOk;
-        return parsed;
+        return markers;
     }
 
-    private static (int min, int max) ShiftRange(Tile[][] columns, List<MarkerDef> markers, int bandHeight)
+    /// <summary>Shifts that keep every non-empty tile, marker, entry row and exit row inside rows 0..bandHeight-1.</summary>
+    public static bool TryGetShiftRange(SegmentDef def, int bandHeight, out int min, out int max)
+    {
+        min = 0;
+        max = -1;
+        if (bandHeight <= 0 || def.Columns.Length == 0) return false;
+        var columns = new Tile[def.Columns.Length][];
+        for (int x = 0; x < def.Columns.Length; x++)
+        {
+            if (!SegmentGrid.TryParseColumn(def.Columns[x], bandHeight, out columns[x], out _)) return false;
+        }
+        var markers = new List<MarkerDef>();
+        foreach (string markerText in def.Markers)
+        {
+            if (!SegmentGrid.TryParseMarker(markerText, out var marker, out _)) continue;
+            if (marker.X < 0 || marker.X >= columns.Length || marker.Y < 0 || marker.Y >= bandHeight) continue;
+            if (!columns[marker.X][marker.Y].IsFloor) continue;
+            markers.Add(marker);
+        }
+
+        int low = int.MinValue;
+        int high = int.MaxValue;
+        if (!Intersect(TileAndMarkerRange(columns, markers, bandHeight), ref low, ref high)) return false;
+        if (!Intersect(RowsRange(def.EntryRows, bandHeight), ref low, ref high)) return false;
+        if (!Intersect(RowsRange(def.ExitRows, bandHeight), ref low, ref high)) return false;
+        if (low > high) return false;
+        min = low;
+        max = high;
+        return true;
+    }
+
+    private static bool Intersect((int min, int max) range, ref int low, ref int high)
+    {
+        low = Math.Max(low, range.min);
+        high = Math.Min(high, range.max);
+        return low <= high;
+    }
+
+    private static (int min, int max) TileAndMarkerRange(Tile[][] columns, List<MarkerDef> markers, int bandHeight)
     {
         int minY = int.MaxValue;
         int maxY = int.MinValue;
@@ -559,6 +632,24 @@ public static class LevelLayoutBuilder
         }
         if (minY == int.MaxValue) return (-bandHeight, bandHeight);
         return (-minY, bandHeight - 1 - maxY);
+    }
+
+    /// <summary>Shifts that keep at least one of the rows inside the band.</summary>
+    private static (int min, int max) RowsRange(int[] rows, int bandHeight)
+    {
+        var distinct = rows.Distinct().ToList();
+        if (distinct.Count == 0) return (int.MaxValue, int.MinValue);
+        int low = -distinct.Max();
+        int high = bandHeight - 1 - distinct.Min();
+        return low <= high ? (low, high) : (int.MaxValue, int.MinValue);
+    }
+
+    private static void ValidateShift(LevelSlotDef slot, SegmentDef def, string label, int bandHeight, List<string> errors)
+    {
+        bool allowed = TryGetShiftRange(def, bandHeight, out int minShift, out int maxShift);
+        if (allowed && slot.Shift >= minShift && slot.Shift <= maxShift) return;
+        string range = allowed ? $"{minShift} to {maxShift}" : "none";
+        errors.Add($"{label}: shift {slot.Shift} pushes a tile or seam row out of visible rows 0..{bandHeight - 1}. Allowed shift: {range}.");
     }
 
     private static bool HasEntryExitPath(Tile[][] columns, int bandHeight, List<int> entryRows, List<int> exitRows)
@@ -614,8 +705,7 @@ public static class LevelLayoutBuilder
             string prefix = $"Slot {i + 1}";
             if (slot.Def == null || !slot.Usable)
             {
-                if (previous != null || i > 0) layout.Errors.Add($"{prefix}: cannot be placed because the previous segment is missing or unreadable.");
-                previous = null;
+                layout.Errors.Add($"{prefix}: the segment is missing or unreadable, so this slot is not placed.");
                 continue;
             }
 
@@ -624,7 +714,8 @@ public static class LevelLayoutBuilder
             if (previous != null)
             {
                 int cursorX = previous.EndX;
-                var previousRows = SeamRows(previousSlot(parsed, previous.SlotIndex), previous.Width - 1, previous.Def.ExitRows, bandHeight, shifted: true);
+                int previousSlotNumber = previous.SlotIndex + 1;
+                var previousRows = SeamRows(parsed[previous.SlotIndex], previous.Width - 1, previous.Def.ExitRows, bandHeight, shifted: true);
                 var nextRows = SeamRows(slot, 0, slot.Def.EntryRows, bandHeight, shifted: true);
                 var meeting = previousRows.Intersect(nextRows).ToList();
                 if (meeting.Count > 0)
@@ -647,9 +738,9 @@ public static class LevelLayoutBuilder
                 {
                     startX = cursorX;
                     if (padding == 0)
-                        layout.Errors.Add($"{prefix}: no seam row with slot {i} at shift {slot.Slot.Shift}. Change the shift or set padding above 0.");
+                        layout.Errors.Add($"{prefix}: no seam row with slot {previousSlotNumber} at shift {slot.Slot.Shift}. Change the shift or set padding above 0.");
                     else
-                        layout.Errors.Add($"{prefix}: no seam row with slot {i} and no usable exit/entry row for filler.");
+                        layout.Errors.Add($"{prefix}: no seam row with slot {previousSlotNumber} and no usable exit/entry row for filler.");
                 }
             }
 
@@ -667,8 +758,6 @@ public static class LevelLayoutBuilder
         }
         layout.Width = layout.Segments.Count == 0 ? 0 : layout.Segments.Max(s => s.EndX);
     }
-
-    private static ParsedSlot previousSlot(List<ParsedSlot> parsed, int index) => parsed[index];
 
     private static bool ChooseFillerRows(List<int> exitRows, List<int> entryRows, out int exitRow, out int entryRow)
     {
@@ -741,7 +830,7 @@ public static class LevelLayoutBuilder
         foreach (var placed in layout.Segments)
         {
             var slot = parsed[placed.SlotIndex];
-            string label = $"Slot {placed.SlotIndex + 1} ({SegmentFiles.IdOf(placed.SegmentPath)})";
+            string label = $"Slot {placed.SlotIndex + 1} ({LevelFiles.SegmentId(placed.SegmentPath)})";
             foreach (var marker in slot.Markers)
             {
                 int x = placed.StartX + marker.X;
@@ -784,9 +873,4 @@ public static class LevelLayoutBuilder
         if (layout.Markers.Any(m => m.X == layout.StartX && m.Y == layout.StartY))
             layout.Errors.Add("The player start cell has a marker on it.");
     }
-}
-
-public static class SegmentFiles
-{
-    public static string IdOf(string path) => LevelFiles.SegmentId(path);
 }
