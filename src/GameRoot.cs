@@ -150,8 +150,8 @@ public partial class GameRoot : Control
         _viewport.AddChild(_room);
 
         // Divider and bottom 2D UI panel.
-        AddChild(new ColorRect { Color = new Color("#2c3a52"), Position = new Vector2(0, 412), Size = new Vector2(1280, 2), MouseFilter = MouseFilterEnum.Ignore });
-        AddChild(new ColorRect { Color = new Color("#121926"), Position = new Vector2(0, 414), Size = new Vector2(1280, 306), MouseFilter = MouseFilterEnum.Ignore });
+        AddChild(new ColorRect { Color = new Color("#2c3a52"), Position = new Vector2(0, LevelCamera.RoomHeight), Size = new Vector2(1280, 2), MouseFilter = MouseFilterEnum.Ignore });
+        AddChild(new ColorRect { Color = new Color("#121926"), Position = new Vector2(0, LevelCamera.RoomHeight + 2), Size = new Vector2(1280, 720 - LevelCamera.RoomHeight - 2), MouseFilter = MouseFilterEnum.Ignore });
 
         // HUD over the room.
         _hudLabel = new Label { Position = new Vector2(14, 8), Size = new Vector2(900, 26), MouseFilter = MouseFilterEnum.Ignore };
