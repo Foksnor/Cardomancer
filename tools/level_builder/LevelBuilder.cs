@@ -988,7 +988,7 @@ public partial class LevelBuilder : Control
                 _tiles[x][y] = tile;
                 break;
             case "tool:raise":
-                if (tile.IsEmpty) return;
+                if (tile.IsEmpty || tile.Height >= SegmentGrid.MaxTileHeight) return;
                 _tiles[x][y] = tile with { Height = tile.Height + 1 };
                 break;
             case "tool:lower":
