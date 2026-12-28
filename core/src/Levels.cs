@@ -574,7 +574,7 @@ public static class LevelLayoutBuilder
         return markers;
     }
 
-    /// <summary>Shifts that keep every non-empty tile, marker, entry row and exit row inside rows 0..bandHeight-1.</summary>
+    /// <summary>Shifts that keep every non-empty tile and marker inside rows 0..bandHeight-1, and at least one entry row and one exit row inside the band.</summary>
     public static bool TryGetShiftRange(SegmentDef def, int bandHeight, out int min, out int max)
     {
         min = 0;
