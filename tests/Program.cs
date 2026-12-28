@@ -348,7 +348,8 @@ internal static class Program
         engine.EndTurn(s1, ev1);
         Eq(p1.X, 2, "forward x");
         Eq(p1.Y, 2, "forward y");
-        Assert(ev1.Any(ev => ev.Key == "event.move" && ev.Args[0] == "Knevelaar" && ev.Args[1] == "2" && ev.Args[2] == "2"), "forward move event");
+        Assert(ev1.Any(ev => ev.Key == "event.move" && ev.Args[0] == "Knevelaar" && ev.Args[1] == "2" && ev.Args[2] == "2" && ev.Args.Count > 3 && ev.Args[3] == p1.Id),
+            "forward move event carries the player actor id");
 
         // Move Left: 1 cell up on screen (-y).
         var s2 = Setup(502, 2, 2, 5, 5);
@@ -791,6 +792,9 @@ internal static class Program
         int drainHeal = events.FindIndex(ev => ev.Key == "event.heal");
         int drainDamage = events.FindLastIndex(ev => ev.Key == "event.damage" && ev.Args[1] == "5");
         Assert(drainDamage >= 0 && drainHeal > drainDamage, "heal step runs after damage step");
+        Assert(events[drainHeal].Args.Count > 2 && events[drainHeal].Args[2] == p.Id, "heal event carries the healed actor id");
+        Assert(events[lastTwinDamage].Args.Count > 4 && events[lastTwinDamage].Args[3] == p.Id && events[lastTwinDamage].Args[4] == e.Id,
+            "damage event carries the source and victim actor ids");
 
         // Step without a valid target is skipped, later steps still run.
         var s2 = SinglePlayerState(engine, 22);
@@ -1990,11 +1994,21 @@ internal static class Program
         Eq(p.Hp, hpSecond - 2, "only the visible enemy deals damage");
 
         // Several enemies can share one display name. Each act event still names its own actor id.
-        var sameNameHall = Hall("same_name_hall", RoomTypes.CombatInside, 30, 2);
-        sameNameHall.Markers = new[] { "ghoul@10,2", "ghoul@11,2" };
+        // Two floor rows so both ghouls can step toward the player without blocking each other.
+        var sameNameRows = new string[LevelBandHeight];
+        sameNameRows[0] = new string('E', 30);
+        sameNameRows[1] = new string('.', 30);
+        sameNameRows[2] = new string('.', 30);
+        for (int y = 3; y < LevelBandHeight; y++) sameNameRows[y] = new string('E', 30);
+        var sameNameHall = MakeSegment("same_name_hall", RoomTypes.CombatInside, sameNameRows, new[] { 1, 2 }, new[] { 1, 2 });
+        sameNameHall.Markers = new[] { "ghoul@10,1", "ghoul@11,2" };
         var sameNameLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "same_name_hall")), sameNameHall);
         Assert(sameNameLayout.IsValid, "same-name hall is valid: " + string.Join(" ", sameNameLayout.Errors));
         var sameNameState = engine.NewLevelGame(sameNameLayout, 77);
+        var sameNamePlayer = PlayerOf(sameNameState);
+        sameNamePlayer.X = 0;
+        sameNamePlayer.Y = 2;
+        ClearCards(sameNamePlayer);
         var sameNameEvents = new List<GameEvent>();
         engine.EndTurn(sameNameState, sameNameEvents);
         var ghoulName = _loc.T("actor.ghoul.name");
@@ -2003,6 +2017,31 @@ internal static class Program
         Eq(actIds.Count, 2, "both same-name ghouls act");
         Eq(actIds.Distinct().Count(), 2, "same-name ghouls get different actor ids on their act events");
         Assert(actIds.All(id => sameNameState.Actors.Any(a => a.Id == id && a.Kind == ActorKinds.Enemy)), "act ids name real enemy actors");
+        var moveIds = sameNameEvents.Where(ev => ev.Key == "event.move" && ev.Args.Count > 3 &&
+                sameNameState.Actors.Any(a => a.Id == ev.Args[3] && a.Kind == ActorKinds.Enemy))
+            .Select(ev => ev.Args[3]).Distinct().OrderBy(id => id).ToList();
+        Eq(moveIds.Count, 2, "both same-name ghouls emit moves with their own actor id");
+        Assert(actIds.OrderBy(id => id).SequenceEqual(moveIds), "move event actor ids match the acting ghouls");
+
+        // The player's attack names the ghoul it hits by actor id, even when two ghouls share the name.
+        var attackState = engine.NewLevelGame(sameNameLayout, 78);
+        var attackPlayer = PlayerOf(attackState);
+        var ghoulA = attackState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 10);
+        var ghoulB = attackState.Actors.Single(a => a.Kind == ActorKinds.Enemy && a.X == 11);
+        attackPlayer.X = 12;
+        attackPlayer.Y = 2;
+        ClearCards(attackPlayer);
+        ClearCards(ghoulA);
+        ClearCards(ghoulB);
+        PutInSlot(attackState, attackPlayer, 0, "strike");
+        int ghoulAHp = ghoulA.Hp;
+        int ghoulBHp = ghoulB.Hp;
+        var attackEvents = new List<GameEvent>();
+        engine.EndTurn(attackState, attackEvents);
+        Assert(attackEvents.Any(ev => ev.Key == "event.damage" && ev.Args.Count > 4 && ev.Args[3] == attackPlayer.Id && ev.Args[4] == ghoulB.Id),
+            "player damage event names the hit ghoul by id");
+        Assert(ghoulB.Hp == ghoulBHp - 6, "the targeted same-name ghoul takes the damage");
+        Eq(ghoulA.Hp, ghoulAHp, "the other same-name ghoul is untouched");
     }
 
     private static void HiddenActorsTakeNoPart()
@@ -2155,13 +2194,33 @@ internal static class Program
         ClearCards(p);
         p.X = 10;
         p.Y = 2;
-        s.Corpses.Add(new CorpseState { Id = s.NextCorpseId++, X = 11, Y = 2, Hp = 1, MaxHp = 1 });
+        var visibleCorpse = new CorpseState { Id = s.NextCorpseId++, X = 11, Y = 2, Hp = 1, MaxHp = 1 };
+        s.Corpses.Add(visibleCorpse);
         PutInSlot(s, p, 0, "corpse_shatter");
         var events2 = new List<GameEvent>();
         engine.EndTurn(s, events2);
         Eq(s.Corpses.Count, 1, "on-window corpse is destroyed and the off-window one stays");
         Assert(events2.Any(ev => ev.Key == "event.corpse_destroyed"), "on-window corpse has a destroy event");
+        Assert(events2.Any(ev => ev.Key == "event.damage" && ev.Args.Count > 4 && ev.Args[3] == p.Id && ev.Args[4] == visibleCorpse.Id.ToString()),
+            "corpse damage event names the source actor id and the corpse id");
         Eq(e.X, 39, "the off-window enemy still does not move");
+
+        // Two same-name corpses on screen: the damage event names the nearer corpse, which is second in the list.
+        engine.StartNextTurn(s);
+        ClearCards(p);
+        p.X = 10;
+        p.Y = 2;
+        var fartherCorpse = new CorpseState { Id = s.NextCorpseId++, X = 12, Y = 2, Hp = 1, MaxHp = 1 };
+        var nearerCorpse = new CorpseState { Id = s.NextCorpseId++, X = 11, Y = 2, Hp = 1, MaxHp = 1 };
+        s.Corpses.Add(fartherCorpse);
+        s.Corpses.Add(nearerCorpse);
+        PutInSlot(s, p, 0, "corpse_shatter");
+        var events3 = new List<GameEvent>();
+        engine.EndTurn(s, events3);
+        Assert(events3.Any(ev => ev.Key == "event.damage" && ev.Args.Count > 4 && ev.Args[4] == nearerCorpse.Id.ToString()),
+            "damage event names the nearer same-name corpse by id");
+        Eq(nearerCorpse.Hp, 0, "the nearer same-name corpse takes the damage");
+        Eq(fartherCorpse.Hp, 1, "the farther same-name corpse takes no damage");
     }
 
     private static void LevelEndCondition()

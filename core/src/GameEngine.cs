@@ -518,7 +518,7 @@ public sealed class GameEngine
                 if (!actor.Alive) return;
                 int before = actor.Hp;
                 actor.Hp = Math.Min(actor.MaxHp, actor.Hp + step.Amount);
-                Emit(s, events, new GameEvent("event.heal", Name(actor), (actor.Hp - before).ToString()));
+                Emit(s, events, new GameEvent("event.heal", Name(actor), (actor.Hp - before).ToString(), actor.Id));
                 return;
             }
             case StepType.Move:
@@ -719,7 +719,7 @@ public sealed class GameEngine
             var victim = target.Actor;
             if (!victim.Alive) return;
             victim.Hp = Math.Max(0, victim.Hp - amount);
-            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Name(victim)));
+            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Name(victim), source.Id, victim.Id));
             if (victim.Hp == 0)
             {
                 if (victim.Kind == ActorKinds.Enemy)
@@ -740,7 +740,7 @@ public sealed class GameEngine
             var corpse = target.Corpse;
             if (corpse.Hp <= 0) return;
             corpse.Hp = Math.Max(0, corpse.Hp - amount);
-            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Loc.T(corpse.NameKey)));
+            Emit(s, events, new GameEvent("event.damage", Name(source), amount.ToString(), Loc.T(corpse.NameKey), source.Id, corpse.Id.ToString()));
             if (corpse.Hp == 0)
             {
                 s.Corpses.Remove(corpse);
@@ -806,7 +806,7 @@ public sealed class GameEngine
             if (!IsCellFree(s, nx, ny, mover)) break;
             mover.X = nx;
             mover.Y = ny;
-            Emit(s, events, new GameEvent("event.move", Name(mover), nx.ToString(), ny.ToString()));
+            Emit(s, events, new GameEvent("event.move", Name(mover), nx.ToString(), ny.ToString(), mover.Id));
         }
     }
 
@@ -822,7 +822,7 @@ public sealed class GameEngine
             mover.X = cell.x;
             mover.Y = cell.y;
             moved++;
-            Emit(s, events, new GameEvent("event.move", Name(mover), cell.x.ToString(), cell.y.ToString()));
+            Emit(s, events, new GameEvent("event.move", Name(mover), cell.x.ToString(), cell.y.ToString(), mover.Id));
             if (stopRange >= 0 && Distance(mover.X, mover.Y, target.X, target.Y) <= stopRange) break;
         }
     }

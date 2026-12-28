@@ -884,12 +884,12 @@ public partial class GameRoot : Control
             }
             case "event.damage":
             {
-                await PlayAttackAsync(before, Arg(ev, 0), Arg(ev, 2));
+                await PlayAttackAsync(before, ev);
                 break;
             }
             case "event.heal":
             {
-                var actor = FindActorByName(before, Arg(ev, 0));
+                var actor = FindActorById(before, Arg(ev, 2)) ?? FindActorByName(before, Arg(ev, 0));
                 if (actor != null)
                     await _room.FlashActorAsync(actor.Id, new Color("#7dffa8"), Anim.HealFlash);
                 else
@@ -898,7 +898,7 @@ public partial class GameRoot : Control
             }
             case "event.move":
             {
-                var mover = FindActorByName(before, Arg(ev, 0));
+                var mover = FindActorById(before, Arg(ev, 3)) ?? FindActorByName(before, Arg(ev, 0));
                 if (mover != null && int.TryParse(Arg(ev, 1), out int mx) && int.TryParse(Arg(ev, 2), out int my))
                     await _room.MoveActorAsync(mover.Id, mx, my, Anim.MovePerTile);
                 else
@@ -984,11 +984,10 @@ public partial class GameRoot : Control
         SyncBoard(after, animate: true);
     }
 
-    private async Task PlayAttackAsync(GameState state, string sourceName, string victimName)
+    private async Task PlayAttackAsync(GameState state, GameEvent ev)
     {
-        var source = FindActorByName(state, sourceName);
-        var victimActor = FindActorByName(state, victimName);
-        var victimCorpse = victimActor == null ? FindCorpseByName(state, victimName) : null;
+        var source = FindActorById(state, Arg(ev, 3)) ?? FindActorByName(state, Arg(ev, 0));
+        ResolveDamageVictim(state, ev, out var victimActor, out var victimCorpse);
         Task lunge = Task.CompletedTask;
         Task flash = Task.CompletedTask;
 
@@ -1039,8 +1038,9 @@ public partial class GameRoot : Control
             {
                 case "event.move":
                 {
-                    if (dispActor != null && int.TryParse(Arg(ev, 1), out int mx) && int.TryParse(Arg(ev, 2), out int my))
-                        await _room.MoveActorAsync(dispActor.Id, mx, my, Anim.MovePerTile);
+                    var mover = FindActorById(display, Arg(ev, 3)) ?? FindActorByName(display, Arg(ev, 0));
+                    if (mover != null && int.TryParse(Arg(ev, 1), out int mx) && int.TryParse(Arg(ev, 2), out int my))
+                        await _room.MoveActorAsync(mover.Id, mx, my, Anim.MovePerTile);
                     else
                         await WaitSeconds(Anim.MovePerTile);
                     CopyActor(snapActor, dispActor);
@@ -1049,9 +1049,7 @@ public partial class GameRoot : Control
                 }
                 case "event.damage":
                 {
-                    string victimName = Arg(ev, 2);
-                    var victimActor = FindActorByName(display, victimName);
-                    var victimCorpse = victimActor == null ? FindCorpseByName(display, victimName) : null;
+                    ResolveDamageVictim(display, ev, out var victimActor, out var victimCorpse);
                     if (dispActor != null)
                     {
                         Task lunge = Task.CompletedTask;
@@ -1089,9 +1087,10 @@ public partial class GameRoot : Control
                 }
                 case "event.heal":
                 {
+                    var healed = FindActorById(display, Arg(ev, 2)) ?? dispActor;
                     CopyActor(snapActor, dispActor);
-                    if (dispActor != null)
-                        await _room.FlashActorAsync(dispActor.Id, new Color("#7dffa8"), Anim.HealFlash);
+                    if (healed != null)
+                        await _room.FlashActorAsync(healed.Id, new Color("#7dffa8"), Anim.HealFlash);
                     SyncBoard(display, animate: true);
                     break;
                 }
@@ -1402,30 +1401,57 @@ public partial class GameRoot : Control
 
     /// <summary>
     /// The id of the enemy an event.act belongs to. The event carries the id as the second argument.
-    /// The display name is only a fallback, because several enemies can share one display name.
+    /// The display name is only a fallback, and only when exactly one living enemy has that name.
     /// </summary>
     internal static string EnemyIdForAct(GameEvent actEvent, GameState state, Loc loc)
     {
-        string id = Arg(actEvent, 1);
-        if (!string.IsNullOrEmpty(id) && state.Actors.Any(a => a.Id == id)) return id;
+        var byId = state.Actors.FirstOrDefault(a => a.Id == Arg(actEvent, 1) && a.Kind == ActorKinds.Enemy);
+        if (byId != null) return byId.Id;
         string name = Arg(actEvent, 0);
         if (string.IsNullOrEmpty(name)) return "";
-        return state.Actors.FirstOrDefault(a => loc.T(a.NameKey) == name)?.Id ?? "";
+        var matches = state.Actors.Where(a => a.Kind == ActorKinds.Enemy && a.Alive && loc.T(a.NameKey) == name).ToList();
+        return matches.Count == 1 ? matches[0].Id : "";
+    }
+
+    private static ActorState? FindActorById(GameState state, string id)
+    {
+        if (string.IsNullOrEmpty(id)) return null;
+        return state.Actors.FirstOrDefault(a => a.Id == id);
+    }
+
+    private CorpseState? FindCorpseById(GameState state, string id)
+    {
+        if (!int.TryParse(id, out int corpseId)) return null;
+        return state.Corpses.FirstOrDefault(c => c.Id == corpseId && c.Hp > 0);
+    }
+
+    /// <summary>
+    /// Finds a damage victim by the id the event carries: an actor id or a corpse id.
+    /// The victim name is only a fallback for events without an id, and only when it matches one actor or one corpse.
+    /// </summary>
+    private void ResolveDamageVictim(GameState state, GameEvent ev, out ActorState? actor, out CorpseState? corpse)
+    {
+        string victimId = Arg(ev, 4);
+        actor = FindActorById(state, victimId);
+        corpse = actor == null ? FindCorpseById(state, victimId) : null;
+        if (actor != null || corpse != null || !string.IsNullOrEmpty(victimId)) return;
+        string name = Arg(ev, 2);
+        actor = FindActorByName(state, name);
+        if (actor == null) corpse = FindCorpseByName(state, name);
     }
 
     private ActorState? FindActorByName(GameState state, string localizedName)
     {
         if (string.IsNullOrEmpty(localizedName)) return null;
-        return state.Actors
-            .Where(a => _loc.T(a.NameKey) == localizedName)
-            .OrderByDescending(a => a.Alive)
-            .FirstOrDefault();
+        var matches = state.Actors.Where(a => _loc.T(a.NameKey) == localizedName).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     private CorpseState? FindCorpseByName(GameState state, string localizedName)
     {
         if (string.IsNullOrEmpty(localizedName)) return null;
-        return state.Corpses.FirstOrDefault(c => c.Hp > 0 && _loc.T(c.NameKey) == localizedName);
+        var matches = state.Corpses.Where(c => c.Hp > 0 && _loc.T(c.NameKey) == localizedName).ToList();
+        return matches.Count == 1 ? matches[0] : null;
     }
 
     private static double Now => Time.GetTicksMsec() / 1000.0;

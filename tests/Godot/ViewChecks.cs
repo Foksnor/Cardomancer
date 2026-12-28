@@ -317,6 +317,7 @@ public partial class ViewChecks : Node
             foreach (var frame in blocks[b])
             {
                 if (frame.Event.Key != "event.move") continue;
+                if (Arg(frame.Event, 3) != id) wrongMover++;
                 if (!int.TryParse(Arg(frame.Event, 1), out int mx) || !int.TryParse(Arg(frame.Event, 2), out int my)) continue;
                 var afterActor = frame.After.Actors.FirstOrDefault(a => a.Id == id);
                 if (afterActor == null || afterActor.X != mx || afterActor.Y != my) { wrongTarget++; continue; }
@@ -360,6 +361,7 @@ public partial class ViewChecks : Node
         Check(offLine == 0, $"enemy visuals stay on the step between the old and new cell ({offLine} off-line samples)");
         Check(noStep == 0, $"every enemy move shows an intermediate step ({noStep} without)");
         Check(wrongTarget == 0, $"every enemy move starts on the old gameplay cell and ends on the new one ({wrongTarget} wrong)");
+        Check(wrongMover == 0, $"every enemy move event names the track enemy id ({wrongMover} wrong)");
 
         int finalMismatch = 0;
         foreach (string id in ids)
