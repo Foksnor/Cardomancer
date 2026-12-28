@@ -343,8 +343,14 @@ public static class LevelCamera
     /// <summary>Vertical field of view in degrees. Narrower than main's 40 so 18 columns fit from main's camera angle.</summary>
     public const float FovDegrees = 32f;
 
-    /// <summary>Aspect of the room viewport in GameRoot (1280 x 412).</summary>
-    public const float RoomAspect = 1280f / 412f;
+    /// <summary>Width of the room viewport in GameRoot.</summary>
+    public const float RoomWidth = 1280f;
+
+    /// <summary>Height of the room viewport in GameRoot.</summary>
+    public const int RoomHeight = 412;
+
+    /// <summary>Aspect of the room viewport in GameRoot.</summary>
+    public const float RoomAspect = RoomWidth / RoomHeight;
 
     /// <summary>Camera height above the floor, like main's test room.</summary>
     public const float Height = 7.6f;
@@ -459,7 +465,6 @@ public sealed class LevelLayout
 {
     public string LevelId { get; set; } = "";
     public int BandHeight { get; set; }
-    public int ViewWidth { get; set; }
     public int Width { get; set; }
     public int StartX { get; set; }
     public int StartY { get; set; }
@@ -518,7 +523,7 @@ public static class LevelLayoutBuilder
         int viewWidth,
         IReadOnlyCollection<string> enemyTemplateNames)
     {
-        var layout = new LevelLayout { LevelId = level.Id, BandHeight = bandHeight, ViewWidth = viewWidth };
+        var layout = new LevelLayout { LevelId = level.Id, BandHeight = bandHeight };
         if (bandHeight <= 0)
         {
             layout.Errors.Add("The visible depth band must have at least one row.");

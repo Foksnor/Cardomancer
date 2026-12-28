@@ -135,11 +135,11 @@ public partial class GameRoot : Control
         AddChild(bg);
 
         // Top: angled 3D test room in a SubViewport.
-        var svc = new SubViewportContainer { Position = new Vector2(0, 0), Size = new Vector2(1280, 412), Stretch = true, MouseFilter = MouseFilterEnum.Ignore };
+        var svc = new SubViewportContainer { Position = new Vector2(0, 0), Size = new Vector2(LevelCamera.RoomWidth, LevelCamera.RoomHeight), Stretch = true, MouseFilter = MouseFilterEnum.Ignore };
         AddChild(svc);
         _viewport = new SubViewport
         {
-            Size = new Vector2I(1280, 412),
+            Size = new Vector2I((int)LevelCamera.RoomWidth, LevelCamera.RoomHeight),
             OwnWorld3D = true,
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
             HandleInputLocally = false,

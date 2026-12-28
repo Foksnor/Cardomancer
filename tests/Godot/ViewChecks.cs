@@ -112,12 +112,12 @@ public partial class ViewChecks : Node
         Check(level != null, "real test level loads through LevelCatalog.Load: " + error);
         if (level == null) return;
 
-        // Use the same 1280 x 412 room viewport as GameRoot, so the projection is the real one.
-        var container = new SubViewportContainer { Size = new Vector2(1280, 412) };
+        // Use the same room viewport as GameRoot, so the projection is the real one.
+        var container = new SubViewportContainer { Size = new Vector2(LevelCamera.RoomWidth, LevelCamera.RoomHeight) };
         AddChild(container);
         var viewport = new SubViewport
         {
-            Size = new Vector2I(1280, 412),
+            Size = new Vector2I((int)LevelCamera.RoomWidth, LevelCamera.RoomHeight),
             OwnWorld3D = true,
             RenderTargetUpdateMode = SubViewport.UpdateMode.Always
         };
@@ -307,7 +307,7 @@ public partial class ViewChecks : Node
         room.Sync(enemyPhaseStart, data, loc, true);
         var dynamic = room.GetNode<Node3D>("Dynamic");
         var display = SaveSerializer.Clone(enemyPhaseStart);
-        int moves = 0, jumps = 0, offLine = 0, noStep = 0, wrongTarget = 0;
+        int moves = 0, jumps = 0, offLine = 0, noStep = 0, wrongTarget = 0, wrongMover = 0;
 
         for (int b = 0; b < blocks.Count; b++)
         {
