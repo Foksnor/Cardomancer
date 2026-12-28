@@ -12,6 +12,7 @@
   <ItemGroup>
     <Compile Include="src/**/*.cs" />
     <Compile Include="tools/level_builder/**/*.cs" />
+    <Compile Include="tests/Godot/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="core\Cardomancer.Core.csproj" />
