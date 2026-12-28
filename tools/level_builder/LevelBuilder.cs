@@ -474,7 +474,7 @@ public partial class LevelBuilder : Control
         _slotFixedCheck.Toggled += OnFixedToggled;
         _levelTab.AddChild(_slotFixedCheck);
 
-        Label fixedHint = MakeLabel("Fixed: Reroll keeps this scene (seed ignored). Random: Reroll picks by room type + seed.\nFixed and seed are authoring only. The game loads the segment path in the level file.", 10, MutedColor, wrap: true);
+        Label fixedHint = MakeLabel("Fixed and seed only drive Reroll here.\nThe game loads the segment path from the level file.", 11, MutedColor, wrap: true);
         Place(fixedHint, x0 + 92, 358, 368, 46);
         _levelTab.AddChild(fixedHint);
 
