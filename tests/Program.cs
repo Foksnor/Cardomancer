@@ -1888,6 +1888,9 @@ internal static class Program
         Assert(LevelRules.IsOnScreen(17, 0, 88, wide) && !LevelRules.IsOnScreen(18, 0, 88, wide), "wide window at start is 0..17");
         Eq(LevelRules.VisibleLeft(87, 88, wide), 70, "wide window clamps to the last 18 columns");
         Assert(LevelRules.IsOnScreen(87, 87, 88, wide), "player at level end is in the wide window");
+        Eq(LevelRules.VisibleLeft(10, 88, wide), 9, "wide window at player column 10 starts at column 9");
+        Assert(LevelRules.IsOnScreen(26, 10, 88, wide) && !LevelRules.IsOnScreen(27, 10, 88, wide), "wide window at column 10 is 9..26");
+        Assert(!LevelRules.IsOnScreen(28, 10, 88, wide), "a ghoul at column 28 is hidden at player column 10 with the 18-column camera");
 
         // The orthographic camera is ViewWidth cells wide around CameraCenterX, so its view matches IsOnScreen.
         var wideLayout = new LevelLayout { Width = 88, ViewWidth = wide };
