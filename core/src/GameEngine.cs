@@ -181,6 +181,14 @@ public sealed class GameEngine
     public ActorState? ActorAt(GameState s, int x, int y) => s.Actors.FirstOrDefault(a => a.Alive && a.X == x && a.Y == y);
     public CorpseState? CorpseAt(GameState s, int x, int y) => s.Corpses.FirstOrDefault(c => c.Hp > 0 && c.X == x && c.Y == y);
 
+    /// <summary>Only cells in the camera window take part. The window follows the player; without a level every cell counts.</summary>
+    private bool IsOnScreen(GameState s, int x)
+    {
+        if (Layout == null) return true;
+        var player = Player(s);
+        return player == null || Layout.IsOnScreen(x, player.X);
+    }
+
     // ---------------------------------------------------------------- turn flow
 
     /// <summary>Starts a new turn: draws BaseDraw + pending effect draws for each living actor.</summary>
@@ -350,7 +358,7 @@ public sealed class GameEngine
         foreach (var enemy in s.Actors.Where(a => a.Kind == ActorKinds.Enemy && a.Alive).ToList())
         {
             if (!enemy.Alive || !player.Alive) continue;
-            if (Layout != null && !Layout.IsOnScreen(enemy.X, player.X)) continue;
+            if (!IsOnScreen(s, enemy.X)) continue;
             EnemyActivate(s, enemy, events);
         }
 
@@ -670,7 +678,7 @@ public sealed class GameEngine
             case TargetRule.NearestCorpse:
             {
                 var corpse = s.Corpses
-                    .Where(c => c.Hp > 0 && Distance(actor.X, actor.Y, c.X, c.Y) <= def.Range)
+                    .Where(c => c.Hp > 0 && IsOnScreen(s, c.X) && Distance(actor.X, actor.Y, c.X, c.Y) <= def.Range)
                     .OrderBy(c => Distance(actor.X, actor.Y, c.X, c.Y))
                     .ThenBy(c => c.Id)
                     .FirstOrDefault();
@@ -829,7 +837,7 @@ public sealed class GameEngine
         foreach (var a in s.Actors)
             if (a.Alive && !ReferenceEquals(a, ignore) && a.X == x && a.Y == y) return false;
         foreach (var c in s.Corpses)
-            if (c.Hp > 0 && c.X == x && c.Y == y) return false;
+            if (c.Hp > 0 && IsOnScreen(s, c.X) && c.X == x && c.Y == y) return false;
         return true;
     }
 
@@ -845,7 +853,7 @@ public sealed class GameEngine
         foreach (var a in s.Actors)
             if (a.Alive && !ReferenceEquals(a, mover)) blocked.Add((a.X, a.Y));
         foreach (var c in s.Corpses)
-            if (c.Hp > 0) blocked.Add((c.X, c.Y));
+            if (c.Hp > 0 && IsOnScreen(s, c.X)) blocked.Add((c.X, c.Y));
 
         var parent = new Dictionary<(int x, int y), (int x, int y)>();
         var queue = new Queue<(int x, int y)>();

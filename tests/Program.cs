@@ -53,6 +53,7 @@ internal static class Program
         Run("level markers and validation errors", LevelMarkerRules);
         Run("level game setup and walkability", LevelGameSetupAndWalking);
         Run("level camera and off-screen enemies", LevelCameraAndEnemyGating);
+        Run("level corpses follow the camera window", LevelCorpseWindow);
         Run("level test flow placement", LevelTestFlowPlacement);
 
         Console.WriteLine();
@@ -1873,6 +1874,44 @@ internal static class Program
         Eq(far.X, 9, "newly visible enemy moves toward the player");
         Eq(near.X, 1, "off-screen ghoul does not move");
         Eq(p.Hp, hpSecond - 2, "only the visible enemy deals damage");
+    }
+
+    private static void LevelCorpseWindow()
+    {
+        var room = Hall("corpse_hall", RoomTypes.CombatInside, 24, 2);
+        room.Markers = new[] { "ghoul@23,2" };
+        var layout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "corpse_hall")), room);
+        Assert(layout.IsValid, "corpse hall is valid: " + string.Join(" ", layout.Errors));
+
+        var engine = Engine;
+        var s = engine.NewLevelGame(layout, 321);
+        var p = PlayerOf(s);
+        var e = EnemyOf(s);
+        ClearCards(p);
+        ClearCards(e);
+        p.X = 10;
+        p.Y = 2;
+        Assert(!layout.IsOnScreen(8, p.X), "column 8 is behind the window at player column 10");
+        Assert(layout.IsOnScreen(11, p.X), "column 11 is inside the window at player column 10");
+        s.Corpses.Add(new CorpseState { Id = s.NextCorpseId++, X = 8, Y = 2, Hp = 1, MaxHp = 1 });
+        PutInSlot(s, p, 0, "corpse_shatter");
+        var events = new List<GameEvent>();
+        engine.EndTurn(s, events);
+        Eq(s.Corpses.Count, 1, "off-window corpse is not targeted by corpse_shatter");
+        Assert(!events.Any(ev => ev.Key == "event.corpse_destroyed"), "off-window corpse has no destroy event");
+        Assert(!events.Any(ev => ev.Key == "event.damage"), "off-window corpse takes no damage");
+
+        engine.StartNextTurn(s);
+        ClearCards(p);
+        p.X = 10;
+        p.Y = 2;
+        s.Corpses.Add(new CorpseState { Id = s.NextCorpseId++, X = 11, Y = 2, Hp = 1, MaxHp = 1 });
+        PutInSlot(s, p, 0, "corpse_shatter");
+        var events2 = new List<GameEvent>();
+        engine.EndTurn(s, events2);
+        Eq(s.Corpses.Count, 1, "on-window corpse is destroyed and the off-window one stays");
+        Assert(events2.Any(ev => ev.Key == "event.corpse_destroyed"), "on-window corpse has a destroy event");
+        Eq(e.X, 23, "the off-window enemy still does not move");
     }
 
     private static void LevelTestFlowPlacement()
