@@ -1842,6 +1842,24 @@ internal static class Program
         Eq(sp.X, 4, "four forward moves cross the seam into segment 2");
         Eq(sp.Y, 2, "walking forward keeps row 2");
         Assert(seamState.Actors.Any(a => a.Kind == ActorKinds.Enemy && a.Alive), "enemy in the next room stays alive");
+
+        // A chest is only a marker: it spawns no actor and the player walks onto its cell.
+        var chestRoom = Hall("chest_hall", RoomTypes.CombatInside, 6, 2);
+        chestRoom.Markers = new[] { "chest@2,2" };
+        var chestLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "chest_hall")), chestRoom);
+        Assert(chestLayout.IsValid, "chest hall is valid: " + string.Join(" ", chestLayout.Errors));
+        var chestEngine = Engine;
+        var chestState = chestEngine.NewLevelGame(chestLayout, 606);
+        var chestPlayer = PlayerOf(chestState);
+        Eq(chestState.Actors.Count(a => a.Kind == ActorKinds.Enemy), 0, "chest marker spawns no enemy actor");
+        EquipOnly(chestState, chestPlayer, "move_forward", out _);
+        chestEngine.EndTurn(chestState);
+        chestEngine.StartNextTurn(chestState);
+        EquipOnly(chestState, chestPlayer, "move_forward", out _);
+        chestEngine.EndTurn(chestState);
+        Eq(chestPlayer.X, 2, "chest cell does not block the player");
+        Eq(chestPlayer.Y, 2, "player stands on the chest row");
+        Eq(chestState.Phase, Phases.RoundComplete, "a chest cell is not the level exit");
     }
 
     /// <summary>Clears a player's cards and puts one card in slot 0, so a turn does exactly one known action.</summary>
