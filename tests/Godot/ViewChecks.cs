@@ -210,7 +210,37 @@ public partial class ViewChecks : Node
         Check(rigStayed, "RoomView.IsCellOnScreen does not move the camera rig");
         Check(shifted == 0, $"RoomView.IsCellOnScreen projects for the queried player column while the rig stands elsewhere ({shifted} mismatches)");
 
+        CheckHealthBars(room);
+
         RemoveChild(container);
         container.Free();
     }
+
+    private void CheckHealthBars(RoomView room)
+    {
+        var dynamic = room.GetNode<Node3D>("Dynamic");
+        var bars = new List<(MeshInstance3D Node, StandardMaterial3D Material, QuadMesh Quad)>();
+        foreach (var node in dynamic.FindChildren("*", "MeshInstance3D", true, false).OfType<MeshInstance3D>())
+        {
+            if (node.Mesh is not QuadMesh quad) continue;
+            if (node.MaterialOverride is not StandardMaterial3D material) continue;
+            if (material.BillboardMode != BaseMaterial3D.BillboardModeEnum.Enabled) continue;
+            if (material.RenderPriority == 0) continue;
+            bars.Add((node, material, quad));
+        }
+        var backs = bars.Where(b => b.Material.RenderPriority == 1).ToList();
+        var fills = bars.Where(b => b.Material.RenderPriority == 2).ToList();
+        Check(backs.Count >= 2 && fills.Count >= 2, $"health bars draw a background and a fill for actors and corpses (back {backs.Count}, fill {fills.Count})");
+        Check(bars.All(b => b.Material.NoDepthTest && b.Material.Transparency == BaseMaterial3D.TransparencyEnum.Alpha),
+            "health bar backgrounds and fills are billboards with no depth test in the transparent pass");
+        Check(fills.All(f => f.Node.Visible && f.Quad.Size.X > 0.5f && f.Quad.Size.Y > 0.04f),
+            "health bar fills are visible with a positive size");
+        Check(backs.All(b => b.Quad.Size.X > 0.9f), "health bar backgrounds are wider than the fills");
+        Check(fills.Any(f => IsColor(f.Material.AlbedoColor, new Color("#4cc38a"))), "the player health fill is green");
+        Check(fills.Any(f => IsColor(f.Material.AlbedoColor, new Color("#e5534b"))), "the enemy health fill is red");
+        Check(fills.All(f => IsColor(f.Material.AlbedoColor, new Color("#070a10")) == false), "no health fill uses the dark background colour");
+    }
+
+    private static bool IsColor(Color a, Color b) =>
+        Mathf.Abs(a.R - b.R) < 0.01f && Mathf.Abs(a.G - b.G) < 0.01f && Mathf.Abs(a.B - b.B) < 0.01f;
 }

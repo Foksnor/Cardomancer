@@ -589,47 +589,53 @@ public partial class RoomView : Node3D
 
     // ---------------------------------------------------------------- helpers
 
+    /// <summary>Health bar background draw order. The fill uses a higher priority so it always draws on top.</summary>
+    private const int HealthBarBackPriority = 1;
+    private const int HealthBarFillPriority = 2;
+
     private static void AddHealthBar(Node3D parent, out QuadMesh fillMesh, out MeshInstance3D fill, Color fillColor, float y, int hp, int maxHp)
     {
-        const float width = 0.86f;
-        const float height = 0.13f;
+        const float width = 0.92f;
+        const float height = 0.16f;
         const float z = 0.02f;
 
         var bg = new MeshInstance3D
         {
             Mesh = new QuadMesh { Size = new Vector2(width, height) },
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = new Color("#070a10"),
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-                NoDepthTest = true
-            },
+            MaterialOverride = HealthBarMaterial(new Color("#070a10"), HealthBarBackPriority),
             Position = new Vector3(0, y, z)
         };
         parent.AddChild(bg);
 
-        fillMesh = new QuadMesh { Size = new Vector2(0.01f, height - 0.05f) };
+        fillMesh = new QuadMesh { Size = new Vector2(0.01f, height - 0.06f) };
         fill = new MeshInstance3D
         {
             Mesh = fillMesh,
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = fillColor,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
-                NoDepthTest = true
-            },
+            MaterialOverride = HealthBarMaterial(fillColor, HealthBarFillPriority),
             Position = new Vector3(0, y, z + 0.02f)
         };
         parent.AddChild(fill);
         UpdateHealthBar(fillMesh, fill, y, hp, maxHp);
     }
 
+    /// <summary>
+    /// Billboard material for a health bar. It is in the transparent pass with no depth test, so the dark
+    /// background and the coloured fill draw over tokens, and the render priority keeps the fill on top.
+    /// </summary>
+    private static StandardMaterial3D HealthBarMaterial(Color color, int renderPriority) => new()
+    {
+        AlbedoColor = color,
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled,
+        NoDepthTest = true,
+        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        RenderPriority = renderPriority
+    };
+
     private static void UpdateHealthBar(QuadMesh fillMesh, MeshInstance3D fill, float y, int hp, int maxHp)
     {
-        const float maxFillWidth = 0.81f;
-        const float fillHeight = 0.08f;
+        const float maxFillWidth = 0.86f;
+        const float fillHeight = 0.10f;
         float ratio = maxHp <= 0 ? 0f : Mathf.Clamp((float)hp / maxHp, 0f, 1f);
         float w = maxFillWidth * ratio;
         fill.Visible = w > 0.001f;
