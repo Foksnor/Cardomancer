@@ -27,8 +27,10 @@ public static class SaveSerializer
     {
         var state = JsonSerializer.Deserialize<GameState>(json, Options)
                     ?? throw new InvalidDataException("Save data is empty.");
-        if (state.SaveVersion != CurrentVersion)
-            throw new InvalidDataException($"Unsupported save version {state.SaveVersion}. Expected {CurrentVersion}.");
+        if (state.SaveVersion < CurrentVersion)
+            throw new InvalidDataException($"Save version {state.SaveVersion} is no longer supported. Start a new run.");
+        if (state.SaveVersion > CurrentVersion)
+            throw new InvalidDataException($"Save version {state.SaveVersion} is newer than this game supports. Update the game.");
         state.Actors ??= new();
         state.Corpses ??= new();
         state.RewardChoices ??= new();

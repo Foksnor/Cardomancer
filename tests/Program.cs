@@ -56,6 +56,7 @@ internal static class Program
         Run("level corpses follow the camera window", LevelCorpseWindow);
         Run("level ends at the exit column", LevelEndCondition);
         Run("level test flow placement", LevelTestFlowPlacement);
+        Run("real test level and segment scenes", LevelRealTestLevel);
 
         Console.WriteLine();
         Console.WriteLine($"Tests passed: {_passed}, failed: {_failed}");
@@ -1366,11 +1367,16 @@ internal static class Program
             var loaded = SaveSerializer.LoadFromFile(path);
             Eq(SaveSerializer.Serialize(loaded), SaveSerializer.Serialize(s), "file roundtrip");
             Eq(loaded.SaveVersion, 2, "version 2");
+            string v1 = File.ReadAllText(path).Replace("\"saveVersion\": 2", "\"saveVersion\": 1");
+            bool threwV1 = false;
+            try { SaveSerializer.Deserialize(v1); }
+            catch (InvalidDataException ex) { threwV1 = ex.Message.Contains("version 1") && ex.Message.Contains("no longer supported") && ex.Message.Contains("Start a new run"); }
+            Assert(threwV1, "version 1 save is rejected with a clear message");
             string bad = File.ReadAllText(path).Replace("\"saveVersion\": 2", "\"saveVersion\": 999");
             bool threw = false;
             try { SaveSerializer.Deserialize(bad); }
-            catch (InvalidDataException) { threw = true; }
-            Assert(threw, "unknown save version must fail");
+            catch (InvalidDataException ex) { threw = ex.Message.Contains("version 999") && ex.Message.Contains("newer than this game supports"); }
+            Assert(threw, "unknown save version must fail with a clear message");
         }
         finally
         {
@@ -1684,6 +1690,23 @@ internal static class Program
         }, new[] { 2 }, new[] { 2 });
         var noPathLayout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "m_no_path")), noPath);
         Assert(!noPathLayout.IsValid && noPathLayout.Errors.Any(e => e.Contains("no floor path")), "segment without an entry-to-exit path is refused");
+
+        // Missing and duplicate segment scenes.
+        var missingLayout = LevelLayoutBuilder.Build(
+            LevelWith(Slot(RoomTypes.CombatInside, "not_there")),
+            new Dictionary<string, SegmentDef>(),
+            LevelBandHeight,
+            LevelViewWidth,
+            _baseData.CardsFile.EnemyTemplates.Keys);
+        Assert(!missingLayout.IsValid && missingLayout.Errors.Any(e => e.Contains("not_there") && e.Contains("was not found")), "missing segment scene is refused");
+
+        var duplicateHall = Hall("dup_hall", RoomTypes.CombatInside, 4, 2);
+        var sameSceneLayout = BuildLayout(LevelWith(
+            Slot(RoomTypes.CombatInside, "dup_hall"),
+            Slot(RoomTypes.CombatInside, "dup_hall")), duplicateHall);
+        Assert(sameSceneLayout.IsValid, "the same segment scene can fill two slots: " + string.Join(" ", sameSceneLayout.Errors));
+        Eq(sameSceneLayout.Segments.Count, 2, "both slots with the same scene are placed");
+        Eq(sameSceneLayout.Segments[1].StartX, 4, "the second use of the same scene starts after the first");
     }
 
     private static void LevelGameSetupAndWalking()
@@ -2022,6 +2045,97 @@ internal static class Program
         Assert(layout.Markers.Any(m => m.Kind == "ghoul" && m.X == 59 && m.Y == 2), "boss ghoul marker is placed in the level");
         Eq(layout.Segments[3].StartX, 23, "treasure room starts after the filler");
         Assert(layout.Segments.Zip(layout.Segments.Skip(1), (a, b) => b.StartX >= a.EndX).All(ok => ok), "placed segments follow the order and never overlap");
+    }
+
+    /// <summary>Reads the exported root fields of a segment scene file with a small test-only reader.</summary>
+    private static SegmentDef ReadSegmentScene(string path)
+    {
+        var def = new SegmentDef { Id = "", RoomType = "", Theme = "" };
+        foreach (string raw in File.ReadAllLines(path))
+        {
+            string line = raw.Trim();
+            if (line.StartsWith("SegmentId = ")) def.Id = Unquote(line["SegmentId = ".Length..]);
+            else if (line.StartsWith("RoomType = ")) def.RoomType = Unquote(line["RoomType = ".Length..]);
+            else if (line.StartsWith("Theme = ")) def.Theme = Unquote(line["Theme = ".Length..]);
+            else if (line.StartsWith("EntryRows = ")) def.EntryRows = ParseIntArray(line);
+            else if (line.StartsWith("ExitRows = ")) def.ExitRows = ParseIntArray(line);
+            else if (line.StartsWith("Columns = ")) def.Columns = ParseStringArray(line);
+            else if (line.StartsWith("Markers = ")) def.Markers = ParseStringArray(line);
+        }
+        return def;
+    }
+
+    private static string Unquote(string text) => text.Trim().Trim('"');
+
+    private static string ArrayBody(string line)
+    {
+        int open = line.IndexOf('(');
+        int close = line.LastIndexOf(')');
+        return open >= 0 && close > open ? line[(open + 1)..close] : "";
+    }
+
+    private static int[] ParseIntArray(string line)
+    {
+        return ArrayBody(line)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(int.Parse)
+            .ToArray();
+    }
+
+    private static string[] ParseStringArray(string line)
+    {
+        string body = ArrayBody(line);
+        var values = new List<string>();
+        int from = 0;
+        while (from < body.Length)
+        {
+            int start = body.IndexOf('"', from);
+            if (start < 0) break;
+            int end = body.IndexOf('"', start + 1);
+            if (end < 0) break;
+            values.Add(body[(start + 1)..end]);
+            from = end + 1;
+        }
+        return values.ToArray();
+    }
+
+    private static void LevelRealTestLevel()
+    {
+        string levelPath = Path.Combine(_root, "levels", "test_level.json");
+        var level = LevelFiles.Parse(File.ReadAllText(levelPath));
+        Eq(level.Id, "test_level", "test level id");
+        Eq(LevelFiles.LevelIdError(level.Id, levelPath), null, "level id matches its file name");
+        Eq(LevelFiles.LevelIdOf("res://levels/test_level.json"), "test_level", "level id comes from the file name");
+        Assert(LevelFiles.LevelIdError("other_level", "res://levels/test_level.json")?.Contains("does not match") == true, "mismatched level id is refused");
+        Assert(LevelFiles.LevelIdError("", "res://levels/test_level.json")?.Contains("no id") == true, "missing level id is refused");
+        Eq(level.Slots.Count, 9, "test level has 9 slots");
+
+        var segments = new Dictionary<string, SegmentDef>(StringComparer.Ordinal);
+        foreach (string file in Directory.GetFiles(Path.Combine(_root, "segments"), "*.tscn").OrderBy(f => f, StringComparer.Ordinal))
+        {
+            var def = ReadSegmentScene(file);
+            string path = "res://segments/" + Path.GetFileName(file);
+            Eq(def.Id, LevelFiles.SegmentId(path), $"segment id matches the file name of {Path.GetFileName(file)}");
+            segments[path] = def;
+        }
+        Eq(segments.Count, 8, "8 sample segment scenes");
+        foreach (var slot in level.Slots)
+            Assert(segments.ContainsKey(slot.Segment), $"test level slot segment '{slot.Segment}' exists in segments/");
+        foreach (string segmentPath in segments.Keys)
+            Assert(level.Slots.Any(slot => slot.Segment == segmentPath), $"segment scene '{segmentPath}' is used by the test level");
+
+        var layout = LevelLayoutBuilder.Build(
+            level,
+            segments,
+            _baseData.Balance.GridHeight,
+            LevelRules.DefaultViewColumns,
+            _baseData.CardsFile.EnemyTemplates.Keys);
+        Assert(layout.IsValid, "real test level layout is valid: " + string.Join(" ", layout.Errors));
+        Eq(layout.Segments.Count, 9, "all 9 real test level slots are placed");
+        Eq(layout.Width, 88, "real test level is 88 columns wide");
+        Assert(layout.Markers.Any(m => m.Kind == MarkerKinds.Chest), "real test level has a chest marker");
+        Assert(layout.Markers.Any(m => m.Kind == "ghoul"), "real test level has ghoul markers");
+        Assert(layout.Markers.All(m => m.Kind == MarkerKinds.Chest || _baseData.CardsFile.EnemyTemplates.ContainsKey(m.Kind)), "every real test level marker has an enemy template");
     }
 
     private static string Format(GameEvent ev)

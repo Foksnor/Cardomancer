@@ -44,41 +44,22 @@ public static class LevelCatalog
             return null;
         }
 
+        string? idError = LevelFiles.LevelIdError(level.Id, levelPath);
+        if (idError != null) loadErrors.Add(idError);
+
+        // Each slot gets its own scene instance, so repeated segments draw separately.
         for (int i = 0; i < level.Slots.Count; i++)
         {
             string path = level.Slots[i].Segment;
             scenes.Add(null);
-            if (string.IsNullOrWhiteSpace(path) || defs.ContainsKey(path)) continue;
-
-            if (!ResourceLoader.Exists(path))
+            if (string.IsNullOrWhiteSpace(path)) continue; // The core builder reports the missing segment.
+            if (!TryLoadSegment(path, i, out SegmentDef? def, out SegmentScene? scene, out string? problem))
             {
-                loadErrors.Add($"Slot {i + 1}: segment scene '{path}' was not found.");
+                loadErrors.Add(problem!);
                 continue;
             }
-            var packed = GD.Load<PackedScene>(path);
-            if (packed == null)
-            {
-                loadErrors.Add($"Slot {i + 1}: segment scene '{path}' could not be loaded.");
-                continue;
-            }
-            Node root;
-            try
-            {
-                root = packed.Instantiate();
-            }
-            catch (System.Exception ex)
-            {
-                loadErrors.Add($"Slot {i + 1}: segment scene '{path}' could not be created: {ex.Message}");
-                continue;
-            }
-            if (root is not SegmentScene segment)
-            {
-                loadErrors.Add($"Slot {i + 1}: root of '{path}' does not use the SegmentScene script.");
-                root.Free();
-                continue;
-            }
-            scenes[i] = segment;
-            defs[path] = segment.ToDef();
+            defs[path] = def!;
+            scenes[i] = scene;
         }
 
         var layout = LevelLayoutBuilder.Build(
@@ -97,15 +78,6 @@ public static class LevelCatalog
             return null;
         }
 
-        // A scene is loaded once per slot so repeated segments have their own visual instance.
-        for (int i = 0; i < level.Slots.Count; i++)
-        {
-            if (scenes[i] != null) continue;
-            string path = level.Slots[i].Segment;
-            var packed = GD.Load<PackedScene>(path);
-            if (packed?.Instantiate() is SegmentScene scene) scenes[i] = scene;
-        }
-
         return new LoadedLevel
         {
             Def = level,
@@ -113,5 +85,43 @@ public static class LevelCatalog
             Scenes = scenes,
             LevelPath = levelPath
         };
+    }
+
+    private static bool TryLoadSegment(string path, int slotIndex, out SegmentDef? def, out SegmentScene? scene, out string? problem)
+    {
+        def = null;
+        scene = null;
+        problem = null;
+        string prefix = $"Slot {slotIndex + 1}";
+        if (!ResourceLoader.Exists(path))
+        {
+            problem = $"{prefix}: segment scene '{path}' was not found.";
+            return false;
+        }
+        var packed = GD.Load<PackedScene>(path);
+        if (packed == null)
+        {
+            problem = $"{prefix}: segment scene '{path}' could not be loaded.";
+            return false;
+        }
+        Node root;
+        try
+        {
+            root = packed.Instantiate();
+        }
+        catch (System.Exception ex)
+        {
+            problem = $"{prefix}: segment scene '{path}' could not be created: {ex.Message}";
+            return false;
+        }
+        if (root is not SegmentScene segment)
+        {
+            problem = $"{prefix}: root of '{path}' does not use the SegmentScene script.";
+            root.Free();
+            return false;
+        }
+        def = segment.ToDef();
+        scene = segment;
+        return true;
     }
 }

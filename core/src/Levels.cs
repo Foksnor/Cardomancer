@@ -262,10 +262,32 @@ public static class LevelFiles
 
     public static string SegmentId(string path)
     {
+        string file = FileName(path);
+        return file.EndsWith(".tscn", StringComparison.OrdinalIgnoreCase) ? file[..^5] : file;
+    }
+
+    /// <summary>The file name of a level file without the .json extension. This is the id Resume looks up.</summary>
+    public static string LevelIdOf(string path)
+    {
+        string file = FileName(path);
+        return file.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? file[..^5] : file;
+    }
+
+    /// <summary>Checks that a level id matches its file name, so Resume can find the file from the saved id. Null means it is valid.</summary>
+    public static string? LevelIdError(string? levelId, string levelPath)
+    {
+        if (string.IsNullOrWhiteSpace(levelId)) return "The level file has no id.";
+        string fileId = LevelIdOf(levelPath);
+        if (levelId != fileId)
+            return $"Level id '{levelId}' does not match the file name '{fileId}'. Rename the file or change the id so Resume can find it.";
+        return null;
+    }
+
+    private static string FileName(string path)
+    {
         string file = path.Replace('\\', '/');
         int slash = file.LastIndexOf('/');
-        if (slash >= 0) file = file[(slash + 1)..];
-        return file.EndsWith(".tscn", StringComparison.OrdinalIgnoreCase) ? file[..^5] : file;
+        return slash >= 0 ? file[(slash + 1)..] : file;
     }
 }
 

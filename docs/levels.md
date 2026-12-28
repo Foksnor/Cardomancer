@@ -1,0 +1,38 @@
+# Levels
+
+A level lives in `levels/<id>.json`. The game loads `res://levels/<id>.json` when you resume a save, so the JSON `id` must match the file name. `LevelCatalog` refuses a file whose id does not match.
+
+## Slot fields
+
+Each slot in `slots` has:
+
+| Field | Used by the game | Meaning |
+| --- | --- | --- |
+| `type` | yes | Room type of the segment. Must match the segment's `RoomType`. |
+| `segment` | yes | Path of the segment scene, for example `res://segments/combat_inside_a.tscn`. The game loads exactly this scene. |
+| `shift` | yes | Rows the segment moves down (positive) or up (negative). |
+| `padding` | yes | Filler columns added before the slot when the seam rows differ. |
+| `fixed` | no | Authoring only. The builder uses it when you reroll a slot. |
+| `seed` | no | Authoring only. The builder uses it to pick a segment for a random slot. |
+
+`fixed` and `seed` only drive the builder's reroll. The built level is stored in `segment`, and changing `fixed` or `seed` does not change the level the game loads.
+
+## Segment scenes
+
+A segment is a scene whose root uses `src/SegmentScene.cs`. The root fields are `SegmentId`, `RoomType`, `Theme`, `EntryRows`, `ExitRows`, `Columns` and `Markers`.
+
+- There are 6 rows. Tile tokens are `E0` (empty), `F0` / `F2` (floor, optional height) and `W0` (wall). Height is 0 to 20, and an empty cell must be `E0`.
+- `Markers` use `name@column,row`, for example `ghoul@4,2` or `chest@3,4`. An enemy marker name must exist in `data/cards.json` `enemyTemplates`. `chest` is a non-blocking marker.
+- Entry rows must be floor in the first column and exit rows must be floor in the last column.
+
+## Camera and active cells
+
+The camera is orthographic and shows exactly `LevelRules.DefaultViewColumns` (18) columns. The window starts one column behind the player and stops at the level edges. Enemies and corpses outside the window are hidden and take no part in the turn: they do not act, are not targeted and do not block movement.
+
+## End of a level
+
+A level run is won when the player stands on the exit column: the last column of the last segment. Enemies do not need to be defeated. The player can always walk a level without enemies to its exit.
+
+## Saves
+
+Saves use version 2. Version 1 saves are rejected with the message that they are no longer supported; start a new run.
