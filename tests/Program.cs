@@ -1422,7 +1422,6 @@ internal static class Program
     // ------------------------------------------------------------------ level builder tests
 
     private const int LevelBandHeight = 6;
-    private const int LevelViewWidth = LevelRules.DefaultViewColumns;
 
     private static SegmentDef MakeSegment(string id, string roomType, string[] rows, int[] entryRows, int[] exitRows, params string[] markers)
     {
@@ -1493,7 +1492,7 @@ internal static class Program
     private static LevelLayout BuildLayout(LevelDef level, params SegmentDef[] segmentDefs)
     {
         var segments = segmentDefs.ToDictionary(s => LevelFiles.SegmentPath(s.Id), s => s);
-        return LevelLayoutBuilder.Build(level, segments, LevelBandHeight, LevelViewWidth, _baseData.CardsFile.EnemyTemplates.Keys);
+        return LevelLayoutBuilder.Build(level, segments, LevelBandHeight, _baseData.CardsFile.EnemyTemplates.Keys);
     }
 
     private static void LevelSegmentFormat()
@@ -1738,7 +1737,6 @@ internal static class Program
             LevelWith(Slot(RoomTypes.CombatInside, "not_there")),
             new Dictionary<string, SegmentDef>(),
             LevelBandHeight,
-            LevelViewWidth,
             _baseData.CardsFile.EnemyTemplates.Keys);
         Assert(!missingLayout.IsValid && missingLayout.Errors.Any(e => e.Contains("not_there") && e.Contains("was not found")), "missing segment scene is refused");
 
@@ -2452,7 +2450,6 @@ internal static class Program
             level,
             segments,
             _baseData.Balance.GridHeight,
-            LevelRules.DefaultViewColumns,
             _baseData.CardsFile.EnemyTemplates.Keys);
         Assert(layout.IsValid, "real test level layout is valid: " + string.Join(" ", layout.Errors));
         Eq(layout.Segments.Count, 9, "all 9 real test level slots are placed");

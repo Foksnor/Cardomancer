@@ -36,7 +36,6 @@ public partial class LevelBuilder : Control
 
     private GameData? _data;
     private int _bandHeight = 6;
-    private int _viewWidth = 6;
     private readonly List<string> _enemyTemplates = new();
 
     private readonly Dictionary<string, SegmentDef> _segments = new(StringComparer.Ordinal);
@@ -121,7 +120,6 @@ public partial class LevelBuilder : Control
             string cards = Godot.FileAccess.GetFileAsString("res://data/cards.json");
             _data = GameData.Load(balance, cards);
             _bandHeight = _data.Balance.GridHeight;
-            _viewWidth = LevelRules.DefaultViewColumns;
             _enemyTemplates.Clear();
             _enemyTemplates.AddRange(_data.CardsFile.EnemyTemplates.Keys.OrderBy(k => k, StringComparer.Ordinal));
         }
@@ -1038,7 +1036,7 @@ public partial class LevelBuilder : Control
             Id = "segment_check",
             Slots = { new LevelSlotDef { Type = _editing.RoomType, Segment = path, Fixed = true, Shift = 0, Padding = 2 } }
         };
-        var layout = LevelLayoutBuilder.Build(level, map, _bandHeight, _viewWidth, EnemyTemplateNames());
+        var layout = LevelLayoutBuilder.Build(level, map, _bandHeight, EnemyTemplateNames());
         errors.AddRange(layout.Errors);
         return errors;
     }
@@ -1189,7 +1187,7 @@ public partial class LevelBuilder : Control
 
     private LevelLayout BuildLayout()
     {
-        return LevelLayoutBuilder.Build(_level, _segments, _bandHeight, _viewWidth, EnemyTemplateNames());
+        return LevelLayoutBuilder.Build(_level, _segments, _bandHeight, EnemyTemplateNames());
     }
 
     private void RefreshLevelEditor()
@@ -1197,7 +1195,7 @@ public partial class LevelBuilder : Control
         var layout = BuildLayout();
         _preview.SetLayout(layout);
         _previewTitle.Text = $"LEVEL PREVIEW (read-only) - {_level.Id}";
-        _previewSummary.Text = $"Total width: {layout.Width} columns  |  {_level.Slots.Count} slots  |  depth rows 0..{_bandHeight - 1}  |  camera shows {_viewWidth} columns";
+        _previewSummary.Text = $"Total width: {layout.Width} columns  |  {_level.Slots.Count} slots  |  depth rows 0..{_bandHeight - 1}  |  camera shows {LevelRules.DefaultViewColumns} columns (fixed)";
         var checkErrors = layout.Errors.ToList();
         if (!string.IsNullOrEmpty(_levelLoadProblem)) checkErrors.Insert(0, _levelLoadProblem);
         if (checkErrors.Count == 0)

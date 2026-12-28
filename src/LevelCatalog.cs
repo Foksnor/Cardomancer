@@ -66,7 +66,6 @@ public static class LevelCatalog
             level,
             defs,
             data.Balance.GridHeight,
-            LevelRules.DefaultViewColumns,
             data.CardsFile.EnemyTemplates.Keys);
 
         var errors = loadErrors.Concat(layout.Errors).ToList();

@@ -520,7 +520,6 @@ public static class LevelLayoutBuilder
         LevelDef level,
         IReadOnlyDictionary<string, SegmentDef> segments,
         int bandHeight,
-        int viewWidth,
         IReadOnlyCollection<string> enemyTemplateNames)
     {
         var layout = new LevelLayout { LevelId = level.Id, BandHeight = bandHeight };
@@ -529,7 +528,6 @@ public static class LevelLayoutBuilder
             layout.Errors.Add("The visible depth band must have at least one row.");
             return layout;
         }
-        if (viewWidth <= 0) layout.Errors.Add("The camera view width must be at least one column.");
         if (level.Slots.Count == 0)
         {
             layout.Errors.Add("Level has no slots. Add at least one slot.");
