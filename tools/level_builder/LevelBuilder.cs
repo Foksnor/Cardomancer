@@ -178,7 +178,7 @@ public partial class LevelBuilder : Control
                 Node instance = packed.Instantiate();
                 if (instance is SegmentScene segment)
                 {
-                    _segments[path] = CloneDef(segment.ToDef());
+                    _segments[path] = segment.ToDef().Clone();
                 }
                 else
                 {
@@ -191,20 +191,6 @@ public partial class LevelBuilder : Control
                 _catalogProblems.Add($"{file}: {ex.Message}");
             }
         }
-    }
-
-    private static SegmentDef CloneDef(SegmentDef def)
-    {
-        return new SegmentDef
-        {
-            Id = def.Id,
-            RoomType = def.RoomType,
-            Theme = def.Theme,
-            EntryRows = (int[])def.EntryRows.Clone(),
-            ExitRows = (int[])def.ExitRows.Clone(),
-            Columns = (string[])def.Columns.Clone(),
-            Markers = (string[])def.Markers.Clone()
-        };
     }
 
     private List<string> SortedSegmentPaths() => _segments.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList();
@@ -488,8 +474,8 @@ public partial class LevelBuilder : Control
         _slotFixedCheck.Toggled += OnFixedToggled;
         _levelTab.AddChild(_slotFixedCheck);
 
-        Label fixedHint = MakeLabel("Fixed: pick this exact scene (seed ignored).\nRandom: pick from room type + seed.", 11, MutedColor, wrap: true);
-        Place(fixedHint, x0 + 92, 360, 368, 38);
+        Label fixedHint = MakeLabel("Fixed: Reroll keeps this scene (seed ignored). Random: Reroll picks by room type + seed.\nFixed and seed are authoring only. The game loads the segment path in the level file.", 10, MutedColor, wrap: true);
+        Place(fixedHint, x0 + 92, 358, 368, 46);
         _levelTab.AddChild(fixedHint);
 
         Label seedLabel = MakeLabel("Seed", 12, MutedColor);
@@ -823,7 +809,7 @@ public partial class LevelBuilder : Control
     private void SelectSegment(string path)
     {
         if (!_segments.TryGetValue(path, out var def)) return;
-        _editing = CloneDef(def);
+        _editing = def.Clone();
         _currentSegmentPath = path;
         _parseProblems.Clear();
         ApplyEditingToControls();
@@ -1035,13 +1021,13 @@ public partial class LevelBuilder : Control
         _markers.RemoveAll(m => m.X == x && m.Y == y);
     }
 
-    private (List<string> errors, string shiftRange) ValidateEditing()
+    private List<string> SegmentErrors()
     {
         _editing.Id = _segmentIdEdit.Text.Trim();
         _editing.RoomType = CurrentRoomType();
         _editing.Theme = RoomTypes.ThemeFor(_editing.RoomType);
         var errors = new List<string>();
-        if (!IsValidSegmentId(_editing.Id))
+        if (!LevelFiles.IsValidId(_editing.Id))
             errors.Add($"Segment id '{_editing.Id}' is not valid. Use lowercase letters, digits and _ only.");
         errors.AddRange(_parseProblems);
 
@@ -1054,6 +1040,12 @@ public partial class LevelBuilder : Control
         };
         var layout = LevelLayoutBuilder.Build(level, map, _bandHeight, _viewWidth, EnemyTemplateNames());
         errors.AddRange(layout.Errors);
+        return errors;
+    }
+
+    private (List<string> errors, string shiftRange) ValidateEditing()
+    {
+        var errors = SegmentErrors();
         foreach (string problem in _dataProblems) errors.Add("Data: " + problem);
         foreach (string problem in _catalogProblems) errors.Add("Catalog: " + problem);
         return (errors, AllowedShiftRange());
@@ -1061,44 +1053,11 @@ public partial class LevelBuilder : Control
 
     private string AllowedShiftRange()
     {
-        int min = int.MaxValue;
-        int max = int.MinValue;
-        for (int shift = -_bandHeight; shift <= _bandHeight; shift++)
-        {
-            if (!ShiftIsAllowed(shift)) continue;
-            min = Math.Min(min, shift);
-            max = Math.Max(max, shift);
-        }
-        if (min == int.MaxValue) return "none";
+        if (!LevelLayoutBuilder.TryGetShiftRange(_editing, _bandHeight, out int min, out int max)) return "none";
         return min == max ? FormatShift(min) : $"{FormatShift(min)} to {FormatShift(max)}";
     }
 
-    private bool ShiftIsAllowed(int shift)
-    {
-        string path = LevelFiles.SegmentPath(string.IsNullOrWhiteSpace(_editing.Id) ? "segment" : _editing.Id);
-        var map = new Dictionary<string, SegmentDef>(StringComparer.Ordinal) { [path] = _editing };
-        var level = new LevelDef
-        {
-            Id = "segment_shift_check",
-            Slots = { new LevelSlotDef { Type = _editing.RoomType, Segment = path, Fixed = true, Shift = shift, Padding = 2 } }
-        };
-        var layout = LevelLayoutBuilder.Build(level, map, _bandHeight, _viewWidth, EnemyTemplateNames());
-        return !layout.Errors.Any(e =>
-            e.Contains("out of visible rows", StringComparison.Ordinal) ||
-            e.Contains("moves every entry or exit row out of the visible band", StringComparison.Ordinal));
-    }
-
     private static string FormatShift(int shift) => shift > 0 ? $"+{shift}" : shift.ToString(CultureInfo.InvariantCulture);
-
-    private static bool IsValidSegmentId(string id)
-    {
-        if (string.IsNullOrEmpty(id)) return false;
-        foreach (char c in id)
-        {
-            if (!(char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_')) return false;
-        }
-        return true;
-    }
 
     private void RefreshSegmentEditor()
     {
@@ -1122,14 +1081,12 @@ public partial class LevelBuilder : Control
 
     private void SaveSegment()
     {
-        _editing.Id = _segmentIdEdit.Text.Trim();
-        _editing.RoomType = CurrentRoomType();
-        _editing.Theme = RoomTypes.ThemeFor(_editing.RoomType);
         SyncEditingFromGrid();
-        if (!IsValidSegmentId(_editing.Id))
+        var problems = SegmentErrors();
+        if (problems.Count > 0)
         {
-            SetStatus("Save refused: segment id must use lowercase letters, digits and _ only.", error: true);
             RefreshSegmentEditor();
+            SetStatus("Save refused: fix the segment validation errors first.", error: true);
             return;
         }
 
@@ -1181,9 +1138,7 @@ public partial class LevelBuilder : Control
             RefreshSegmentPicker();
             RebuildPalette();
             RefreshLevelEditor();
-            var (errors, _) = ValidateEditing();
-            if (errors.Count == 0) SetStatus($"Saved {path}.");
-            else SetStatus($"Saved {path}, but the segment has validation errors (see the red list).", error: true);
+            SetStatus($"Saved {path}.");
         }
         catch (System.Exception ex)
         {
