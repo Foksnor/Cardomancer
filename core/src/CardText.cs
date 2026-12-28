@@ -54,6 +54,13 @@ public sealed class CardText
                 Loc.T("enhancement." + (step.Enhancement?.ToString().ToLowerInvariant() ?? "fire")),
                 (step.Amount <= 0 ? 1 : step.Amount).ToString()),
             StepType.CorpseXp => Loc.T("step.corpse_xp", step.Amount.ToString()),
+            StepType.Align => Loc.T("step.align", step.Amount.ToString()),
+            StepType.HoldLane => Loc.T("step.align", step.Amount.ToString()),
+            StepType.Flank => Loc.T("step.align", step.Amount.ToString()),
+            StepType.Aim => Loc.T("step.aim"),
+            StepType.LineAttack => Loc.T("step.line_attack", step.Amount.ToString()),
+            StepType.Rush => Loc.T("step.rush", step.Amount.ToString()),
+            StepType.Pull => Loc.T("step.pull", step.Amount.ToString()),
             _ => step.Type.ToString()
         };
     }
@@ -164,6 +171,13 @@ public sealed class CardText
             StepType.Discard => Loc.T("short.discard", step.Amount.ToString()),
             StepType.EnhanceSlot => Loc.T("short.enhance", Loc.T("enhancement." + (step.Enhancement?.ToString().ToLowerInvariant() ?? "fire"))),
             StepType.CorpseXp => Loc.T("short.corpse_xp", step.Amount.ToString()),
+            StepType.Align => Loc.T("short.move", step.Amount.ToString()),
+            StepType.HoldLane => Loc.T("short.move", step.Amount.ToString()),
+            StepType.Flank => Loc.T("short.move", step.Amount.ToString()),
+            StepType.Aim => Loc.T("card.archer_aim.name"),
+            StepType.LineAttack => Loc.T("short.damage", step.Amount.ToString()),
+            StepType.Rush => Loc.T("short.damage", step.Amount.ToString()),
+            StepType.Pull => Loc.T("short.move", step.Amount.ToString()),
             _ => step.Type.ToString()
         };
     }

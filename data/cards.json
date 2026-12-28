@@ -187,7 +187,7 @@
       "art": "damage",
       "targetRule": "NearestEnemy",
       "range": 1,
-      "steps": [ { "type": "Damage", "amount": 2 } ]
+      "steps": [ { "type": "Damage", "amount": 4 } ]
     },
     {
       "id": "shamble",
@@ -197,6 +197,87 @@
       "targetRule": "NearestEnemy",
       "range": 10,
       "steps": [ { "type": "Move", "amount": 1 } ]
+    },
+    {
+      "id": "archer_move",
+      "nameKey": "card.archer_move.name",
+      "rarity": "Common",
+      "art": "move",
+      "targetRule": "None",
+      "range": 5,
+      "steps": [ { "type": "Align", "amount": 2 } ]
+    },
+    {
+      "id": "archer_aim",
+      "nameKey": "card.archer_aim.name",
+      "rarity": "Common",
+      "art": "damage",
+      "targetRule": "None",
+      "range": 0,
+      "steps": [ { "type": "Aim", "amount": 0 } ]
+    },
+    {
+      "id": "archer_fire",
+      "nameKey": "card.archer_fire.name",
+      "rarity": "Common",
+      "art": "damage",
+      "targetRule": "None",
+      "range": 5,
+      "steps": [ { "type": "LineAttack", "amount": 4 } ]
+    },
+    {
+      "id": "charger_move",
+      "nameKey": "card.charger_move.name",
+      "rarity": "Common",
+      "art": "move",
+      "targetRule": "None",
+      "range": 3,
+      "steps": [ { "type": "HoldLane", "amount": 2 } ]
+    },
+    {
+      "id": "charger_mark",
+      "nameKey": "card.charger_mark.name",
+      "rarity": "Common",
+      "art": "move_forward",
+      "targetRule": "None",
+      "range": 0,
+      "steps": [ { "type": "Aim", "amount": 0 } ]
+    },
+    {
+      "id": "charger_rush",
+      "nameKey": "card.charger_rush.name",
+      "rarity": "Common",
+      "art": "move_forward",
+      "targetRule": "None",
+      "range": 3,
+      "steps": [ { "type": "Rush", "amount": 6 } ]
+    },
+    {
+      "id": "hooker_move",
+      "nameKey": "card.hooker_move.name",
+      "rarity": "Common",
+      "art": "move",
+      "targetRule": "None",
+      "range": 3,
+      "steps": [ { "type": "Flank", "amount": 2 } ]
+    },
+    {
+      "id": "hooker_mark",
+      "nameKey": "card.hooker_mark.name",
+      "rarity": "Common",
+      "art": "move",
+      "targetRule": "None",
+      "range": 0,
+      "steps": [ { "type": "Aim", "amount": 0 } ]
+    },
+    {
+      "id": "hooker_pull",
+      "nameKey": "card.hooker_pull.name",
+      "rarity": "Common",
+      "art": "move",
+      "targetRule": "None",
+      "range": 4,
+      "steps": [ { "type": "Pull", "amount": 2 } ]
     }
   ],
   "startingDeck": [
@@ -222,6 +303,24 @@
       "art": "enemy",
       "hp": 7,
       "deck": ["claw", "claw", "shamble", "shamble", "shamble", "shamble", "shamble"]
+    },
+    "archer": {
+      "nameKey": "actor.archer.name",
+      "art": "enemy",
+      "hp": 8,
+      "pattern": ["archer_move", "archer_aim", "archer_fire"]
+    },
+    "charger": {
+      "nameKey": "actor.charger.name",
+      "art": "enemy",
+      "hp": 14,
+      "pattern": ["charger_move", "charger_mark", "charger_rush"]
+    },
+    "hooker": {
+      "nameKey": "actor.hooker.name",
+      "art": "enemy",
+      "hp": 9,
+      "pattern": ["hooker_move", "hooker_mark", "hooker_pull"]
     }
   },
   "rewardPool": [

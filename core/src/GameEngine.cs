@@ -63,6 +63,7 @@ public sealed class GameEngine
             {
                 Id = setup.Id,
                 Kind = ActorKinds.Enemy,
+                Template = setup.Template,
                 NameKey = template.NameKey,
                 Art = template.Art,
                 X = setup.X,
@@ -402,12 +403,11 @@ public sealed class GameEngine
             (def.TargetRule == TargetRule.NearestEnemy || def.TargetRule == TargetRule.Cleave))
         {
             var shockTargets = ResolveTargets(s, actor, def, slotIndex);
-            var primary = shockTargets.FirstOrDefault(t => t.Actor != null);
-            if (primary.Actor != null)
+            if (shockTargets.Count > 0 && (shockTargets[0].Actor != null || shockTargets[0].Corpse != null))
             {
                 slot.Charges--;
-                Emit(s, events, new GameEvent("event.shock", Name(actor), TargetName(primary), Data.Balance.Enhancements.ShockDamage.ToString(), (slotIndex + 1).ToString()));
-                DealDamage(s, actor, primary, Data.Balance.Enhancements.ShockDamage, events);
+                Emit(s, events, new GameEvent("event.shock", Name(actor), TargetName(shockTargets[0]), Data.Balance.Enhancements.ShockDamage.ToString(), (slotIndex + 1).ToString()));
+                DealDamage(s, actor, shockTargets[0], Data.Balance.Enhancements.ShockDamage, events);
             }
         }
 
@@ -526,6 +526,12 @@ public sealed class GameEngine
         if (!enemy.Alive) return;
         Emit(s, events, new GameEvent("event.act", Name(enemy)));
 
+        if (PatternOf(enemy) is { Count: > 0 } pattern)
+        {
+            ActivatePattern(s, enemy, pattern, events);
+            return;
+        }
+
         // Fill empty slots from hand, left to right.
         for (int i = 0; i < enemy.Slots.Count; i++)
         {
@@ -554,6 +560,331 @@ public sealed class GameEngine
         DiscardHand(s, enemy, events);
     }
 
+    private List<string>? PatternOf(ActorState enemy)
+    {
+        if (enemy.Template.Length == 0) return null;
+        return Data.CardsFile.EnemyTemplates.TryGetValue(enemy.Template, out var template) ? template.Pattern : null;
+    }
+
+    private void ActivatePattern(GameState s, ActorState enemy, List<string> pattern, List<GameEvent> events)
+    {
+        var def = Data.Card(pattern[enemy.PatternIndex % pattern.Count]);
+        var target = NearestOpposingActor(s, enemy, int.MaxValue);
+        foreach (var step in def.Steps)
+        {
+            switch (step.Type)
+            {
+                case StepType.Align:
+                    if (target != null) AlignOnRow(s, enemy, target, def.Range, step.Amount, events);
+                    break;
+                case StepType.HoldLane:
+                    if (target != null) HoldLane(s, enemy, target, def.Range, step.Amount, events);
+                    break;
+                case StepType.Flank:
+                    if (target != null) FlankTarget(s, enemy, target, def.Range, step.Amount, events);
+                    break;
+                case StepType.Aim:
+                    LockAim(enemy, pattern, target);
+                    Emit(s, events, new GameEvent("event.aim", Name(enemy)));
+                    break;
+                case StepType.LineAttack:
+                {
+                    var dir = DirectionFor(enemy, target, StepType.LineAttack);
+                    var (hit, steps) = FirstTargetOnLine(s, enemy, dir.dx, dir.dy, def.Range);
+                    Emit(s, events, new GameEvent("event.shot", Name(enemy), dir.dx.ToString(), dir.dy.ToString(), steps.ToString()));
+                    if (hit == null) Emit(s, events, new GameEvent("event.miss", Name(enemy)));
+                    else DealDamage(s, enemy, hit.Value, step.Amount, events);
+                    break;
+                }
+                case StepType.Rush:
+                {
+                    var dir = DirectionFor(enemy, target, StepType.Rush);
+                    RushLane(s, enemy, dir.dx, dir.dy, def.Range, step.Amount, events);
+                    break;
+                }
+                case StepType.Pull:
+                {
+                    var dir = DirectionFor(enemy, target, StepType.Pull);
+                    PullTarget(s, enemy, dir.dx, dir.dy, def.Range, step.Amount, events);
+                    break;
+                }
+            }
+        }
+        enemy.PatternIndex = (enemy.PatternIndex + 1) % pattern.Count;
+    }
+
+    private void LockAim(ActorState enemy, List<string> pattern, ActorState? target)
+    {
+        var next = Data.Card(pattern[(enemy.PatternIndex + 1) % pattern.Count]);
+        var nextType = next.Steps.Count > 0 ? next.Steps[0].Type : StepType.LineAttack;
+        var dir = PredictedDirection(enemy, target, nextType);
+        enemy.LineDx = dir.dx;
+        enemy.LineDy = dir.dy;
+    }
+
+    private static (int dx, int dy) PredictedDirection(ActorState enemy, ActorState? target, StepType payload)
+    {
+        if (payload == StepType.Pull && target != null)
+        {
+            int sx = Math.Sign(target.X - enemy.X);
+            int sy = Math.Sign(target.Y - enemy.Y);
+            if (sx != 0 || sy != 0) return (sx, sy);
+        }
+        return target != null && target.X > enemy.X ? (1, 0) : (-1, 0);
+    }
+
+    private static (int dx, int dy) DirectionFor(ActorState enemy, ActorState? target, StepType payload)
+    {
+        if (enemy.LineDx != 0 || enemy.LineDy != 0) return (enemy.LineDx, enemy.LineDy);
+        return PredictedDirection(enemy, target, payload);
+    }
+
+    /// <summary>Moves in a straight line toward the target until blocked, then hits the first target in the lane (actor or corpse).</summary>
+    private void RushLane(GameState s, ActorState enemy, int dx, int dy, int range, int damage, List<GameEvent> events)
+    {
+        if (dx == 0 && dy == 0) return;
+        bool hit = false;
+        for (int i = 0; i < range; i++)
+        {
+            int nx = enemy.X + dx;
+            int ny = enemy.Y + dy;
+            if (!InBounds(s, nx, ny)) break;
+            var target = TargetAt(s, nx, ny, enemy);
+            if (target != null)
+            {
+                DealDamage(s, enemy, target.Value, damage, events);
+                hit = true;
+                break;
+            }
+            if (!TryStep(s, enemy, nx, ny, events)) break;
+        }
+        if (!hit) Emit(s, events, new GameEvent("event.miss", Name(enemy)));
+    }
+
+    /// <summary>Pulls the first actor in the line up to the given number of cells toward the enemy, without damage. A corpse on the line takes the hook hit instead.</summary>
+    private void PullTarget(GameState s, ActorState enemy, int dx, int dy, int range, int cells, List<GameEvent> events)
+    {
+        var (hit, _) = FirstTargetOnLine(s, enemy, dx, dy, range);
+        if (hit == null)
+        {
+            Emit(s, events, new GameEvent("event.miss", Name(enemy)));
+            return;
+        }
+        if (hit.Value.Corpse != null)
+        {
+            DealDamage(s, enemy, hit.Value, cells, events);
+            return;
+        }
+        var victim = hit.Value.Actor!;
+        int moved = 0;
+        for (int i = 0; i < cells; i++)
+        {
+            int nx = victim.X - dx;
+            int ny = victim.Y - dy;
+            if (!IsCellFree(s, nx, ny, victim)) break;
+            victim.X = nx;
+            victim.Y = ny;
+            moved++;
+        }
+        Emit(s, events, new GameEvent("event.pull", Name(enemy), Name(victim), moved.ToString()));
+    }
+
+    private bool InBounds(GameState s, int x, int y) => x >= 0 && x < s.GridWidth && y >= 0 && y < s.GridHeight;
+
+    /// <summary>Line cells from the enemy outward, stopping at and including the first blocker. Used for warnings and attacks.</summary>
+    private List<(int X, int Y)> WarningLine(GameState s, ActorState source, int dx, int dy, int range)
+    {
+        var cells = new List<(int X, int Y)>();
+        if (dx == 0 && dy == 0) return cells;
+        for (int i = 1; i <= range; i++)
+        {
+            int x = source.X + dx * i;
+            int y = source.Y + dy * i;
+            if (!InBounds(s, x, y)) break;
+            cells.Add((x, y));
+            if (CorpseAt(s, x, y) != null) break;
+            var actor = ActorAt(s, x, y);
+            if (actor != null && !ReferenceEquals(actor, source)) break;
+        }
+        return cells;
+    }
+
+    /// <summary>The first actor or corpse on a line. Steps is the distance to it, or the farthest cell reached when nothing is hit.</summary>
+    private (Target? Target, int Steps) FirstTargetOnLine(GameState s, ActorState source, int dx, int dy, int range)
+    {
+        if (dx == 0 && dy == 0) return (null, 0);
+        int steps = 0;
+        for (int i = 1; i <= range; i++)
+        {
+            int x = source.X + dx * i;
+            int y = source.Y + dy * i;
+            if (!InBounds(s, x, y)) break;
+            steps = i;
+            var target = TargetAt(s, x, y, source);
+            if (target != null) return (target, i);
+        }
+        return (null, steps);
+    }
+
+    /// <summary>What an attack on a cell hits: a corpse first, else any other living actor.</summary>
+    private Target? TargetAt(GameState s, int x, int y, ActorState source)
+    {
+        var corpse = CorpseAt(s, x, y);
+        if (corpse != null) return new Target(null, corpse);
+        var actor = ActorAt(s, x, y);
+        if (actor != null && !ReferenceEquals(actor, source)) return new Target(actor, null);
+        return null;
+    }
+
+    private bool TryStep(GameState s, ActorState mover, int nx, int ny, List<GameEvent> events)
+    {
+        if (!InBounds(s, nx, ny) || !IsCellFree(s, nx, ny, mover)) return false;
+        mover.X = nx;
+        mover.Y = ny;
+        Emit(s, events, new GameEvent("event.move", Name(mover), nx.ToString(), ny.ToString()));
+        return true;
+    }
+
+    /// <summary>Archer: closes the row gap, then holds the preferred distance on the target's row.</summary>
+    private void AlignOnRow(GameState s, ActorState enemy, ActorState target, int preferredRange, int maxSteps, List<GameEvent> events)
+    {
+        int steps = 0;
+        while (steps < maxSteps && enemy.Y != target.Y)
+        {
+            if (!TryStep(s, enemy, enemy.X, enemy.Y + Math.Sign(target.Y - enemy.Y), events)) break;
+            steps++;
+        }
+        if (enemy.Y != target.Y) return;
+        int side = enemy.X < target.X ? -1 : 1;
+        int targetX = Math.Clamp(target.X + side * preferredRange, 0, s.GridWidth - 1);
+        while (steps < maxSteps && enemy.X != targetX && TryStep(s, enemy, enemy.X + Math.Sign(targetX - enemy.X), enemy.Y, events)) steps++;
+    }
+
+    /// <summary>Charger: stays on its own row and holds the lane start at the preferred distance.</summary>
+    private void HoldLane(GameState s, ActorState enemy, ActorState target, int laneLength, int maxSteps, List<GameEvent> events)
+    {
+        int side = enemy.X < target.X ? -1 : 1;
+        int targetX = Math.Clamp(target.X + side * laneLength, 0, s.GridWidth - 1);
+        int steps = 0;
+        while (steps < maxSteps && enemy.X != targetX && TryStep(s, enemy, enemy.X + Math.Sign(targetX - enemy.X), enemy.Y, events)) steps++;
+    }
+
+    /// <summary>Hooker: moves to a free cell on a diagonal of the target at the preferred distance.</summary>
+    private void FlankTarget(GameState s, ActorState enemy, ActorState target, int distance, int maxSteps, List<GameEvent> events)
+    {
+        var goal = DiagonalGoal(s, target, distance);
+        if (goal == null) return;
+        var path = PathTowardCell(s, enemy, goal.Value.x, goal.Value.y);
+        int steps = 0;
+        foreach (var cell in path)
+        {
+            if (steps >= maxSteps) break;
+            if (!TryStep(s, enemy, cell.x, cell.y, events)) break;
+            steps++;
+        }
+    }
+
+    private static (int x, int y)? DiagonalGoal(GameState s, ActorState target, int distance)
+    {
+        int[] xs = { target.X + distance, target.X - distance };
+        int[] ys = { target.Y + distance, target.Y - distance };
+        foreach (int x in xs)
+            foreach (int y in ys)
+                if (x >= 0 && x < s.GridWidth && y >= 0 && y < s.GridHeight) return (x, y);
+        return null;
+    }
+
+    // ---------------------------------------------------------------- intents
+
+    /// <summary>The next action for every living enemy, keyed by enemy id. Used by the board warnings and the view.</summary>
+    public Dictionary<string, EnemyIntent> Intents(GameState s)
+    {
+        var result = new Dictionary<string, EnemyIntent>();
+        foreach (var enemy in LivingEnemies(s))
+        {
+            var intent = IntentFor(s, enemy);
+            if (intent != null) result[enemy.Id] = intent;
+        }
+        return result;
+    }
+
+    public EnemyIntent? IntentFor(GameState s, ActorState enemy)
+    {
+        if (!enemy.Alive || enemy.Kind != ActorKinds.Enemy) return null;
+        if (PatternOf(enemy) is { Count: > 0 } pattern) return PatternIntent(s, enemy, pattern);
+        return DeckIntent(s, enemy);
+    }
+
+    private EnemyIntent PatternIntent(GameState s, ActorState enemy, List<string> pattern)
+    {
+        var def = Data.Card(pattern[enemy.PatternIndex % pattern.Count]);
+        var step = def.Steps.Count > 0 ? def.Steps[0] : new EffectStep { Type = StepType.Aim };
+        var target = NearestOpposingActor(s, enemy, int.MaxValue);
+        switch (step.Type)
+        {
+            case StepType.Aim:
+            {
+                var next = Data.Card(pattern[(enemy.PatternIndex + 1) % pattern.Count]);
+                var nextStep = next.Steps.Count > 0 ? next.Steps[0] : new EffectStep { Type = StepType.LineAttack };
+                var dir = PredictedDirection(enemy, target, nextStep.Type);
+                return PayloadIntent(s, enemy, next, nextStep, dir);
+            }
+            case StepType.LineAttack:
+            case StepType.Rush:
+            case StepType.Pull:
+                return PayloadIntent(s, enemy, def, step, DirectionFor(enemy, target, step.Type));
+            default:
+                return new EnemyIntent { Icon = "move", Label = Loc.T(def.NameKey), Kind = IntentKind.Move };
+        }
+    }
+
+    private EnemyIntent PayloadIntent(GameState s, ActorState enemy, CardDef def, EffectStep step, (int dx, int dy) dir)
+    {
+        var cells = WarningLine(s, enemy, dir.dx, dir.dy, def.Range);
+        string name = Loc.T(def.NameKey);
+        return step.Type switch
+        {
+            StepType.Rush => new EnemyIntent { Icon = "move_forward", Label = $"{name} {step.Amount}", Kind = IntentKind.Damage, Cells = cells },
+            StepType.Pull => new EnemyIntent { Icon = "move", Label = $"{name} {step.Amount}", Kind = IntentKind.Pull, Cells = cells },
+            _ => new EnemyIntent { Icon = "damage", Label = $"{name} {step.Amount}", Kind = IntentKind.Damage, Cells = cells }
+        };
+    }
+
+    private EnemyIntent? DeckIntent(GameState s, ActorState enemy)
+    {
+        CardInstance? next = null;
+        if (enemy.Slots.Count > 0 && enemy.Slots[0].Card != null) next = enemy.Slots[0].Card;
+        else if (enemy.Hand.Count > 0) next = enemy.Hand[0];
+        else next = enemy.Slots.FirstOrDefault(sl => sl.Card != null)?.Card;
+        if (next == null && enemy.DrawPile.Count > 0) next = enemy.DrawPile[^1];
+        if (next == null) return null;
+
+        var def = Data.Card(next);
+        string name = Loc.T(def.NameKey);
+        bool attacks = (def.TargetRule == TargetRule.NearestEnemy || def.TargetRule == TargetRule.Cleave)
+                       && def.Steps.Any(st => st.Type == StepType.Damage);
+        if (!attacks)
+        {
+            string icon = def.Steps.Any(st => st.Type == StepType.Move) ? "move" : "enemy";
+            return new EnemyIntent { Icon = icon, Label = name, Kind = IntentKind.Move };
+        }
+
+        int damage = def.Steps.Where(st => st.Type == StepType.Damage).Sum(st => st.Amount);
+        var cells = new List<(int X, int Y)>();
+        var target = NearestOpposingActor(s, enemy, int.MaxValue);
+        if (target != null && Distance(enemy.X, enemy.Y, target.X, target.Y) <= def.Range + Data.Balance.EnemyMoveToward)
+        {
+            cells.Add((target.X, target.Y));
+        }
+        else
+        {
+            for (int x = 0; x < s.GridWidth; x++)
+                for (int y = 0; y < s.GridHeight; y++)
+                    if (Distance(enemy.X, enemy.Y, x, y) <= def.Range) cells.Add((x, y));
+        }
+        return new EnemyIntent { Icon = "damage", Label = $"{name} {damage}", Kind = IntentKind.Damage, Cells = cells };
+    }
+
     private int FindEnemyAttackRange(ActorState enemy)
     {
         foreach (var slot in enemy.Slots)
@@ -579,21 +910,30 @@ public sealed class GameEngine
                 break;
             case TargetRule.NearestEnemy:
             {
-                var enemy = NearestOpposingActor(s, actor, def.Range);
-                if (enemy != null) list.Add(new Target(enemy, null));
+                var target = NearestOpposingTarget(s, actor, def.Range);
+                if (target != null) list.Add(target.Value);
                 break;
             }
             case TargetRule.Cleave:
             {
-                var primary = NearestOpposingActor(s, actor, def.Range);
+                var primary = NearestOpposingTarget(s, actor, def.Range);
                 if (primary != null)
                 {
-                    list.Add(new Target(primary, null));
+                    var target = primary.Value;
+                    list.Add(target);
+                    int px = target.Actor != null ? target.Actor.X : target.Corpse!.X;
+                    int py = target.Actor != null ? target.Actor.Y : target.Corpse!.Y;
                     foreach (var other in OpposingActors(s, actor)
-                                 .Where(o => !ReferenceEquals(o, primary) && Distance(o.X, o.Y, primary.X, primary.Y) == 1)
+                                 .Where(o => !ReferenceEquals(o, target.Actor) && Distance(o.X, o.Y, px, py) == 1)
                                  .OrderBy(o => o.Id, StringComparer.Ordinal))
                     {
                         list.Add(new Target(other, null));
+                    }
+                    foreach (var corpse in s.Corpses
+                                 .Where(c => c.Hp > 0 && !ReferenceEquals(c, target.Corpse) && Distance(c.X, c.Y, px, py) == 1)
+                                 .OrderBy(c => c.Id))
+                    {
+                        list.Add(new Target(null, corpse));
                     }
                 }
                 break;
@@ -629,6 +969,24 @@ public sealed class GameEngine
             .ThenBy(x => x.Actor.Id, StringComparer.Ordinal)
             .Select(x => x.Actor)
             .FirstOrDefault();
+    }
+
+    /// <summary>Nearest attackable thing in range: a living opposing actor or a corpse. Actors win ties.</summary>
+    private Target? NearestOpposingTarget(GameState s, ActorState actor, int maxRange)
+    {
+        Target? best = null;
+        int bestDist = int.MaxValue;
+        foreach (var other in OpposingActors(s, actor).OrderBy(a => a.Id, StringComparer.Ordinal))
+        {
+            int d = Distance(actor.X, actor.Y, other.X, other.Y);
+            if (d <= maxRange && d < bestDist) { best = new Target(other, null); bestDist = d; }
+        }
+        foreach (var corpse in s.Corpses.Where(c => c.Hp > 0).OrderBy(c => c.Id))
+        {
+            int d = Distance(actor.X, actor.Y, corpse.X, corpse.Y);
+            if (d <= maxRange && d < bestDist) { best = new Target(null, corpse); bestDist = d; }
+        }
+        return best;
     }
 
     private void DealDamage(GameState s, ActorState source, Target target, int amount, List<GameEvent> events)
@@ -760,16 +1118,28 @@ public sealed class GameEngine
     /// <summary>Shortest path cells toward the target, excluding the target's own cell.</summary>
     private List<(int x, int y)> PathToward(GameState s, ActorState mover, ActorState target)
     {
+        return PathTowardCell(s, mover, target.X, target.Y, includeGoal: false);
+    }
+
+    /// <summary>Shortest path cells toward a free goal cell, including the goal cell.</summary>
+    private List<(int x, int y)> PathTowardCell(GameState s, ActorState mover, int goalX, int goalY)
+    {
+        return PathTowardCell(s, mover, goalX, goalY, includeGoal: true);
+    }
+
+    private List<(int x, int y)> PathTowardCell(GameState s, ActorState mover, int goalX, int goalY, bool includeGoal)
+    {
         var start = (x: mover.X, y: mover.Y);
-        var goal = (x: target.X, y: target.Y);
+        var goal = (x: goalX, y: goalY);
         var result = new List<(int x, int y)>();
-        if (start == goal) return result;
+        if (start == goal || !InBounds(s, goalX, goalY)) return result;
 
         var blocked = new HashSet<(int x, int y)>();
         foreach (var a in s.Actors)
             if (a.Alive && !ReferenceEquals(a, mover)) blocked.Add((a.X, a.Y));
         foreach (var c in s.Corpses)
             if (c.Hp > 0) blocked.Add((c.X, c.Y));
+        if (includeGoal && blocked.Contains(goal)) return result;
 
         var parent = new Dictionary<(int x, int y), (int x, int y)>();
         var queue = new Queue<(int x, int y)>();
@@ -799,7 +1169,7 @@ public sealed class GameEngine
             cur2 = parent[cur2];
         }
         result.Reverse();
-        result.RemoveAt(result.Count - 1); // cannot stand on the target's cell
+        if (!includeGoal) result.RemoveAt(result.Count - 1); // cannot stand on the target's cell
         return result;
     }
 

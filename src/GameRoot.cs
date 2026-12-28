@@ -959,6 +959,12 @@ public partial class GameRoot : Control
         var source = FindActorByName(state, sourceName);
         var victimActor = FindActorByName(state, victimName);
         var victimCorpse = victimActor == null ? FindCorpseByName(state, victimName) : null;
+        await PlayStrikeAsync(source, victimActor, victimCorpse);
+    }
+
+    /// <summary>Shared attack motion for every attacker (player or enemy): lunge at the victim, then the victim flashes.</summary>
+    private async Task PlayStrikeAsync(ActorState? source, ActorState? victimActor, CorpseState? victimCorpse)
+    {
         Task lunge = Task.CompletedTask;
         Task flash = Task.CompletedTask;
 
@@ -1018,29 +1024,22 @@ public partial class GameRoot : Control
                     SyncBoard(display, animate: true);
                     break;
                 }
+                case "event.shot":
+                {
+                    if (dispActor != null && int.TryParse(Arg(ev, 1), out int sdx) && int.TryParse(Arg(ev, 2), out int sdy) && int.TryParse(Arg(ev, 3), out int steps))
+                    {
+                        double flight = Math.Max(Anim.ProjectileMinFlight, Anim.ProjectilePerTile * Math.Max(1, steps));
+                        await _room.ProjectileAsync(dispActor.Id, sdx, sdy, steps, new Color("#ff7a6b"), flight, Anim.ProjectileFade);
+                    }
+                    SyncBoard(display, animate: true);
+                    break;
+                }
                 case "event.damage":
                 {
                     string victimName = Arg(ev, 2);
                     var victimActor = FindActorByName(display, victimName);
                     var victimCorpse = victimActor == null ? FindCorpseByName(display, victimName) : null;
-                    if (dispActor != null)
-                    {
-                        Task lunge = Task.CompletedTask;
-                        Task flash = Task.CompletedTask;
-                        if (victimActor != null)
-                        {
-                            lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimActor.X, victimActor.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
-                            flash = _room.FlashActorAsync(victimActor.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
-                        }
-                        else if (victimCorpse != null)
-                        {
-                            lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victimCorpse.X, victimCorpse.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
-                            flash = _room.FlashCorpseAsync(victimCorpse.Id, new Color("#ff6a5a"), Anim.AttackHitFlash);
-                        }
-                        await Task.WhenAll(lunge, flash);
-                        double used = Math.Max(Anim.AttackLungeOut + Anim.AttackLungeBack, Anim.AttackHitFlash);
-                        if (Anim.AttackTime > used) await WaitSeconds(Anim.AttackTime - used);
-                    }
+                    await PlayStrikeAsync(dispActor, victimActor, victimCorpse);
                     if (int.TryParse(Arg(ev, 1), out int amount))
                     {
                         if (victimActor != null)
@@ -1048,7 +1047,26 @@ public partial class GameRoot : Control
                         else if (victimCorpse != null)
                             victimCorpse.Hp = Math.Max(0, victimCorpse.Hp - amount);
                     }
+                    CopyActor(snapActor, dispActor);
                     SyncBoard(display, animate: true);
+                    break;
+                }
+                case "event.pull":
+                {
+                    var victim = FindActorByName(display, Arg(ev, 1));
+                    var snapVictim = FindActorByName(after, Arg(ev, 1));
+                    Task lunge = Task.CompletedTask;
+                    if (dispActor != null && victim != null)
+                        lunge = _room.LungeActorAsync(dispActor.Id, _room.CellPosition(victim.X, victim.Y), Anim.AttackLungeOut, Anim.AttackLungeBack);
+                    if (victim != null && snapVictim != null)
+                    {
+                        await _room.MoveActorAsync(victim.Id, snapVictim.X, snapVictim.Y, Anim.MovePerTile);
+                        CopyActor(snapVictim, victim);
+                    }
+                    await lunge;
+                    CopyActor(snapActor, dispActor);
+                    SyncBoard(display, animate: true);
+                    await WaitSeconds(Anim.EventBeat * 0.6);
                     break;
                 }
                 case "event.player_down":
@@ -1330,6 +1348,10 @@ public partial class GameRoot : Control
         dst.MaxHp = src.MaxHp;
         dst.Xp = src.Xp;
         dst.Alive = src.Alive;
+        dst.Template = src.Template;
+        dst.PatternIndex = src.PatternIndex;
+        dst.LineDx = src.LineDx;
+        dst.LineDy = src.LineDy;
         dst.PendingDraw = src.PendingDraw;
         dst.Hand = src.Hand.Select(CopyCard).ToList();
         dst.DrawPile = src.DrawPile.Select(CopyCard).ToList();
@@ -2752,7 +2774,7 @@ public partial class GameRoot : Control
         }
 
         SyncHand(state, animate);
-        _room.Sync(state, _data, _loc, animate);
+        _room.Sync(state, _data, _loc, animate, _engine.Intents(state));
     }
 
     private void SyncHand(GameState state, bool animate)

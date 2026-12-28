@@ -14,12 +14,14 @@
     "id": "player",
     "nameKey": "actor.knevelaar.name",
     "art": "player",
-    "hp": 40,
+    "hp": 18,
     "x": 0,
     "y": 2
   },
   "enemies": [
-    { "id": "enemy_1", "template": "ghoul", "x": 3, "y": 2 },
-    { "id": "enemy_2", "template": "carrion_ghoul", "x": 4, "y": 3 }
+    { "id": "enemy_1", "template": "ghoul", "x": 2, "y": 3 },
+    { "id": "enemy_2", "template": "archer", "x": 5, "y": 2 },
+    { "id": "enemy_3", "template": "charger", "x": 5, "y": 4 },
+    { "id": "enemy_4", "template": "hooker", "x": 4, "y": 5 }
   ]
 }
