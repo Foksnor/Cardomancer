@@ -1940,6 +1940,45 @@ internal static class Program
         Assert(LevelCamera.IsCellOnScreen(LevelCamera.CentreX(0, 88), 0, 2, band), "the start column stays in view at the level start");
         Assert(LevelCamera.IsCellOnScreen(LevelCamera.CentreX(87, 88), 87, 2, band), "the exit column stays in view at the level end");
 
+        // A narrow level (17 columns or fewer) centres the view on the room: all play-row columns stay in view
+        // and the background shows on both sides, as docs/levels.md says.
+        foreach (int narrowWidth in new[] { 5, 17 })
+        {
+            float narrowCentre = LevelCamera.CentreX(0, narrowWidth);
+            float roomCentre = (narrowWidth - 1) * 0.5f;
+            float narrowRightSlab = narrowWidth - 0.5f + LevelCamera.EndMargin;
+            Assert(MathF.Abs(narrowCentre - roomCentre) < 0.0001f, $"narrow level {narrowWidth} centres the view on the room");
+            for (int px = 0; px < narrowWidth; px++)
+                Assert(MathF.Abs(LevelCamera.CentreX(px, narrowWidth) - narrowCentre) < 0.0001f,
+                    $"narrow level {narrowWidth} keeps the same centre at player column {px}");
+            Assert(narrowCentre - halfWidth < slabLeft - 0.001f, $"narrow level {narrowWidth} shows background left of the room");
+            Assert(narrowCentre + halfWidth > narrowRightSlab + 0.001f, $"narrow level {narrowWidth} shows background right of the room");
+            for (int x = 0; x < narrowWidth; x++)
+                Assert(LevelCamera.IsCellOnScreen(narrowCentre, x, 2, band), $"narrow level {narrowWidth} keeps play-row column {x} visible");
+        }
+
+        // A short level wider than 18 columns still clamps at both ends and shows 18 play-row columns there.
+        foreach (int shortWidth in new[] { 18, 20, 24 })
+        {
+            float shortMin = -0.5f - LevelCamera.EndMargin + halfWidth;
+            float shortMax = shortWidth - 0.5f + LevelCamera.EndMargin - halfWidth;
+            float shortLeftSlab = -0.5f - LevelCamera.EndMargin;
+            float shortRightSlab = shortWidth - 0.5f + LevelCamera.EndMargin;
+            Assert(shortMax > shortMin, $"short level {shortWidth} has a normal clamp range");
+            foreach (int edgeX in new[] { 0, shortWidth - 1 })
+            {
+                float edgeCentre = LevelCamera.CentreX(edgeX, shortWidth);
+                Assert(MathF.Abs(edgeCentre - (edgeX == 0 ? shortMin : shortMax)) < 0.0001f,
+                    $"short level {shortWidth} clamps at player column {edgeX}");
+                Assert(edgeCentre - halfWidth >= shortLeftSlab - 0.001f && edgeCentre + halfWidth <= shortRightSlab + 0.001f,
+                    $"short level {shortWidth} keeps the view inside the room slab at player column {edgeX}");
+                int shortVisible = 0;
+                for (int x = 0; x < shortWidth; x++)
+                    if (LevelCamera.IsCellOnScreen(edgeCentre, x, 2, band)) shortVisible++;
+                Eq(shortVisible, LevelRules.DefaultViewColumns, $"short level {shortWidth} shows 18 play-row columns at player column {edgeX}");
+            }
+        }
+
         var hall = Hall("gate_hall", RoomTypes.CombatInside, 30, 2);
         hall.Markers = new[] { "ghoul@2,2", "carrion_ghoul@25,2" };
         var layout = BuildLayout(LevelWith(Slot(RoomTypes.CombatInside, "gate_hall")), hall);
